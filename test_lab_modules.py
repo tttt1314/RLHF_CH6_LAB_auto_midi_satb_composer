@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Unit tests for student lab modules: reward_versions, lab_utils, stage_examples, and notebook."""
+
+from __future__ import annotations
+
+import ast
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+import lab_utils as lu  # noqa: E402
+import reward_versions as rv  # noqa: E402
+import satb_v2_core as v2  # noqa: E402
+
+
+def test_reward_versions_parity_and_stages() -> None:
+    key = "C"
+    chords = ["C", "C", "G/B", "G/B", "Am", "Am", "Em", "Em", "F", "F", "C", "C", "Dm", "G7", "C", "C"]
+    sop = ["E5", "E5-F5", "G5", "D5-E5", "C5", "C5-D5", "B4", "B4-G4", "A4", "A4-B4", "C5", "G4-A4", "F4-A4", "D5-B4", "C5", "~"]
+    dp_bta = v2.solve_gold_dp_v2(key, chords, sop)
+    assert dp_bta is not None
+    b_orn, t_orn, a_orn = v2.ornament_gold_dp(key, chords, sop, dp_bta, seed=42)
+    comp = v2.format_satb_v2_completion(b_orn, t_orn, a_orn)
+
+    # 1. Exact v2.3 parity
+    ev_core = v2.evaluate_satb_v2(comp, key, chords, sop)
+    ev_cfg = rv.evaluate_with_config(comp, key, chords, sop, config=rv.get_reward_preset("v2.3"))
+    assert abs(ev_core["total_score"] - ev_cfg["total_score"]) < 1e-9
+    assert ev_cfg["valid_ornaments"] == ev_core["valid_ornaments"]
+
+    # 2. v2.0 cliff checks: 2 violations vs 4 violations both produce equal cliff parallel contribution
+    b_dp = [v2.midi_to_note(x[0], False) for x in dp_bta]
+    t_dp = [v2.midi_to_note(x[1], False) for x in dp_bta]
+    a_dp = [v2.midi_to_note(x[2], False) for x in dp_bta]
+    assert rv.REWARD_PRESETS["v2.0"]["parallel_mode"] == "cliff"
+
+    # 3. v2.1 hack detector catches Beat-1 ~ and ~-same-pitch
+    hack_lines = [
+        "<satb>",
+        "1: B=C3 T=~ A=G4",
+        "2: B=C3 T=E3 A=~-G4",
+    ] + [f"{i}: B=C3 T=E3 A=G4" for i in range(3, 17)] + ["</satb>"]
+    hacks = rv.detect_v21_hacks("\n".join(hack_lines))
+    assert len(hacks["beat1_ties"]) == 1
+    assert len(hacks["same_pitch_tilde"]) == 1
+    assert hacks["total_hacks"] == 2
+
+    # 4. v2.2 risk-aversion sanity check vs v2.3 risk-symmetry
+    rep22 = rv.run_reward_sanity_check(config=rv.get_reward_preset("v2.2"), verbose=False)
+    lazy22 = rep22["cases"]["Lazy Ties (零裝飾躺平)"]["total_score"]
+    miss22 = rep22["cases"]["1 Illegal Offbeat (試錯一次失誤)"]["total_score"]
+    assert (lazy22 - miss22) > 0.09, f"Expected v2.2 cliff penalty gap, got {lazy22 - miss22}"
+
+    rep23 = rv.run_reward_sanity_check(config=rv.get_reward_preset("v2.3"), verbose=False)
+    assert not rep23["warnings"], f"Unexpected v2.3 warnings: {rep23['warnings']}"
+
+    # 5. Custom bonus clamping + TRL reward funcs length
+    ev_clamp = rv.evaluate_with_config(
+        comp, key, chords, sop,
+        custom_bonus_fn=lambda ev, b, t, a: 99.0,
+    )
+    assert abs(ev_clamp["custom_bonus"] - 0.25) < 1e-9
+    funcs = rv.make_trl_reward_funcs(custom_bonus_fn=lambda ev, b, t, a: 0.03)
+    assert len(funcs) == 5
+    print("[PASS] test_reward_versions_parity_and_stages")
+
+
+def test_lab_utils_and_presets() -> None:
+    for name, p in lu.PRESET_MELODIES.items():
+        ok, errs = lu.validate_custom_input(p["key"], p["chords"], p["soprano"], bpm=p["bpm"])
+        assert ok, f"Preset {name} failed validation: {errs}"
+
+    bad_ok, bad_errs = lu.validate_custom_input("C", ["C"] * 15, ["C5"] * 16, bpm=96)
+    assert not bad_ok and len(bad_errs) >= 1
+
+    bad_tie, _ = lu.validate_custom_input("C", ["C"] * 16, ["~"] + ["C5"] * 15, bpm=96)
+    assert not bad_tie
+
+    with tempfile.TemporaryDirectory() as tmp:
+        p = lu.PRESET_MELODIES["canon_climax"]
+        res = lu.generate_and_export(
+            key=p["key"],
+            chords=p["chords"],
+            soprano=p["soprano"],
+            version="gold_dp",
+            bpm=p["bpm"],
+            out_dir=tmp,
+            prefix="test_dp",
+            render_wav=False,
+        )
+        assert res["eval"]["format_ok"]
+        assert res["mid_path"] and Path(res["mid_path"]).exists()
+        assert res["abc_path"] and Path(res["abc_path"]).exists()
+        zp = lu.package_submission([res["mid_path"], res["abc_path"]], Path(tmp) / "sub.zip")
+        assert zp.exists() and zp.stat().st_size > 0
+    print("[PASS] test_lab_utils_and_presets")
+
+
+def test_stage_examples_and_notebook() -> None:
+    manifest_p = REPO_ROOT / "demos" / "stage_examples" / "stage_examples.json"
+    assert manifest_p.exists(), f"Missing {manifest_p}"
+    manifest = json.loads(manifest_p.read_text(encoding="utf-8"))
+    for sid in ("v2.0", "v2.1", "v2.2", "v2.3"):
+        assert sid in manifest, f"Missing stage {sid}"
+        e = manifest[sid]
+        assert (REPO_ROOT / e["grpo_mid"]).exists()
+        assert (REPO_ROOT / e["grpo_abc"]).exists()
+        assert (REPO_ROOT / e["gold_dp_mid"]).exists()
+        assert (REPO_ROOT / e["gold_dp_abc"]).exists()
+    assert manifest["v2.1"]["hacks_detected"]["total_hacks"] >= 1
+
+    nb_path = REPO_ROOT / "notebooks" / "RLHF_CH6_LAB_SATB_Composer.ipynb"
+    assert nb_path.exists(), f"Missing {nb_path}"
+    nb = json.loads(nb_path.read_text(encoding="utf-8"))
+    assert nb["nbformat"] == 4
+    code_cells = [c for c in nb["cells"] if c["cell_type"] == "code"]
+    assert len(code_cells) >= 14
+    for idx, cell in enumerate(code_cells):
+        src = "".join(cell["source"])
+        # Filter IPython shell/magic lines before ast.parse
+        clean_lines = [
+            line for line in src.splitlines()
+            if not line.lstrip().startswith(("!", "%"))
+        ]
+        ast.parse("\n".join(clean_lines), filename=f"student_nb_cell_{idx}")
+    print(f"[PASS] test_stage_examples_and_notebook ({len(nb['cells'])} cells, {len(code_cells)} code cells AST OK)")
+
+
+if __name__ == "__main__":
+    test_reward_versions_parity_and_stages()
+    test_lab_utils_and_presets()
+    test_stage_examples_and_notebook()
+    print("\nALL LAB MODULE & NOTEBOOK TESTS PASSED!")

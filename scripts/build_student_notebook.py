@@ -1,0 +1,758 @@
+#!/usr/bin/env python3
+"""Generate the student-friendly notebook notebooks/RLHF_CH6_LAB_SATB_Composer.ipynb."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+OUT_NB = REPO_ROOT / "notebooks" / "RLHF_CH6_LAB_SATB_Composer.ipynb"
+
+
+def md_cell(text: str) -> dict:
+    lines = [line + "\n" for line in text.rstrip("\n").splitlines()]
+    if lines:
+        lines[-1] = lines[-1].rstrip("\n")
+    return {
+        "cell_type": "markdown",
+        "metadata": {},
+        "source": lines,
+    }
+
+
+def code_cell(code: str) -> dict:
+    lines = [line + "\n" for line in code.rstrip("\n").splitlines()]
+    if lines:
+        lines[-1] = lines[-1].rstrip("\n")
+    return {
+        "cell_type": "code",
+        "execution_count": None,
+        "metadata": {},
+        "outputs": [],
+        "source": lines,
+    }
+
+
+def build_cells() -> list[dict]:
+    cells: list[dict] = []
+
+    # ------------------------------------------------------------------
+    # Part 0: Intro, Rubric, Setup & Global Config
+    # ------------------------------------------------------------------
+    cells.append(
+        md_cell(
+            """# RLHF Chapter 6 Lab：四部和聲（SATB）自動編曲與 Reward Engineering 實戰
+
+歡迎來到 **RLHF Chapter 6 Lab**！在這個實驗中，我們會使用 **SFT + GRPO (Group Relative Policy Optimization)** 訓練 `Qwen2.5-1.5B-Instruct`（4-bit LoRA），讓它根據**調性、16 拍和弦進行與高音主旋律（Soprano）**，自動寫出具備對位美感的 **Bass / Tenor / Alto** 三聲部伴奏，並輸出可播放的 `.wav` 音檔與 `.mid` 樂譜。
+
+---
+
+### 🎯 兩種完成方式與評分標準
+
+| 完成軌道 | 目標分數 | 你需要做的事 | 硬體需求 |
+| :--- | :---: | :--- | :--- |
+| **Track A：試聽演進 + 自填旋律生成 WAV** | **85+ 分** | 1. 依序執行 **Part 1 ~ Part 4**（維持 `MODE = "pretrained"` 試聽各版差異）<br>2. 到 **Part 5** 手填你自己的 16 拍旋律與和弦<br>3. 成功生成並比較 `.wav` 音檔，打包 `trackA_submission.zip` | **CPU 即可**<br>（Colab T4 更快） |
+| **Track B：自訂 Reward + 重新 Fine-Tune** | **90+ 分** | 包含 Track A，並完成 **Part 6 & Part 7**：<br>1. 修改 `CUSTOM_REWARD_CONFIG` 或實作 `custom_musicality_bonus`<br>2. 執行 GRPO 重新微調並對比**微調前 vs 微調後 `.wav`**<br>3. 回答思考題並打包 `trackB_submission.zip` | **Colab T4 GPU** |
+
+---
+
+### 🎼 10 秒看懂 Mode B 音符標記法
+
+輸出在 `<satb> ... </satb>` 標籤內，共 **16 拍（4 小節 × 4/4 拍）**，每一拍格式為 `Beat: B=<bass> T=<tenor> A=<alto>`：
+- `C4`：四分音符（維持一整拍）
+- `E4-F4`：兩個八分音符（正拍 `E4` ＋ 反拍 `F4`，用來做經過音、鄰音或和弦琶音）
+- `~`：延音連結線（Tie），延續前一拍的音高，避免呆板重複彈奏
+- `~-G4`：前半拍延音 ＋ 後半拍反拍換新音 `G4`（錯開節奏 / 留音解決）
+- ⚠️ **嚴格規則**：第 1 拍禁止使用 `~` 或 `~-note`，且 `~-同音高` 屬於無效作弊。"""
+        )
+    )
+
+    cells.append(
+        code_cell(
+            """#@title Part 0-1：環境設定與套件安裝（Colab / 本機通用）
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+#@markdown 若在 Google Colab 執行且環境尚未有程式碼，可填入課程 Git Repo URL 自動 clone（留空則使用目前資料夾）：
+GIT_REPO_URL = ""  #@param {type:"string"}
+#@markdown 勾選此項才會安裝 `unsloth / trl / datasets`（只有要跑訓練 `MODE="train"` 或 Track B 90+ 微調時才需要）：
+ENABLE_TRAINING_DEPS = False  #@param {type:"boolean"}
+#@markdown 在 Colab/Linux 安裝 FluidSynth + GM SoundFont 以便直接轉出 `.wav` 音檔：
+INSTALL_FLUIDSYNTH = True  #@param {type:"boolean"}
+
+# 1. Locate repository root
+cwd = Path.cwd()
+candidates = [cwd, cwd.parent, cwd / "RLHF_CH6_LAB_auto_midi_satb_composer"]
+repo_root = next((p for p in candidates if (p / "satb_v2_core.py").exists()), None)
+
+if repo_root is None and GIT_REPO_URL.strip():
+    target_dir = cwd / "RLHF_CH6_LAB_auto_midi_satb_composer"
+    if not target_dir.exists():
+        subprocess.check_call(["git", "clone", GIT_REPO_URL.strip(), str(target_dir)])
+    repo_root = target_dir
+
+if repo_root is None:
+    raise FileNotFoundError(
+        "找不到 satb_v2_core.py！請先將工作目錄切換到專案根目錄，或在上方填入 GIT_REPO_URL。"
+    )
+
+os.chdir(repo_root)
+if str(repo_root) not in sys.path:
+    sys.path.insert(0, str(repo_root))
+print(f"Repo root: {repo_root}")
+
+# 2. Install Python packages cleanly
+pkgs = ["mido", "matplotlib", "numpy", "transformers", "peft", "accelerate", "huggingface_hub"]
+if ENABLE_TRAINING_DEPS:
+    pkgs.extend(["unsloth", "trl", "datasets"])
+subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", *pkgs])
+
+# 3. Optional FluidSynth on Linux / Colab for .mid -> .wav synthesis
+if INSTALL_FLUIDSYNTH and sys.platform.startswith("linux") and shutil.which("fluidsynth") is None:
+    subprocess.check_call(["apt-get", "-qq", "update"])
+    subprocess.check_call(["apt-get", "-qq", "install", "-y", "fluidsynth", "fluid-soundfont-gm"])
+
+import torch
+print("PyTorch:", torch.__version__, "| CUDA available:", torch.cuda.is_available())
+if torch.cuda.is_available():
+    print("GPU:", torch.cuda.get_device_name(0))"""
+        )
+    )
+
+    cells.append(
+        code_cell(
+            """#@title Part 0-2：全域設定（預訓權重來源）
+import satb_v2_core as v2
+import reward_versions as rv
+import lab_utils as lu
+
+#@markdown 權重來源：`"auto"` 會優先讀本機 `checkpoints/`，找不到則從 `HF_REPO_ID` 下載：
+WEIGHTS_SOURCE = "auto"  #@param ["auto", "local", "hf"]
+#@markdown 若本機沒有 `checkpoints/`，請填入助教/課程提供的 Hugging Face Repo ID（例如 `"tony/satb-grpo-v2-lab"`）：
+HF_REPO_ID = ""  #@param {type:"string"}
+#@markdown 推論時每次抽樣幾組候選挑最高分（`0` = 純 Greedy；`2` = Greedy + 2 次取樣擇優，推薦）：
+DEFAULT_BEST_OF = 2  #@param {type:"integer"}
+
+def run_or_train_stage(version: str, mode: str, full_train: bool, preset_name: str):
+    \"\"\"Helper used in Part 1 ~ Part 4 to switch smoothly between pretrained playback and live training.\"\"\"
+    preset = lu.PRESET_MELODIES[preset_name]
+    print(f"使用旋律：{preset['title']}")
+    cfg = rv.get_reward_preset(version)
+    if mode == "train":
+        train_out = lu.run_stage_training(
+            version=version,
+            full_train=full_train,
+            custom_config=cfg,
+            hf_repo_id=HF_REPO_ID,
+        )
+        lora_target = train_out["lora_dir"]
+        src_mode = "local"
+    else:
+        lora_target = version
+        src_mode = WEIGHTS_SOURCE
+
+    res = lu.generate_and_export(
+        key=preset["key"],
+        chords=preset["chords"],
+        soprano=preset["soprano"],
+        version=lora_target,
+        source=src_mode,
+        hf_repo_id=HF_REPO_ID,
+        bpm=preset["bpm"],
+        best_of=DEFAULT_BEST_OF,
+        out_dir=f"lab_outputs/{version.replace('.', '')}",
+        prefix=f"interactive_{version.replace('.', '')}_{preset_name}",
+        config=cfg,
+    )
+    print("\\n--- 生成結果 (<satb>) ---")
+    print(res["raw"])
+    ev = res["eval"]
+    print(
+        f"\\n[{version} 評估] Total={ev['total_score']:.3f} | "
+        f"Comp={ev['completeness_rate']:.2f} | ParallelViol={ev['parallel_violations']} | "
+        f"Orn={ev['valid_ornaments']} | Stag={ev['staggered_beats']} | IllOff={ev['illegal_offbeats']}"
+    )
+    if res["hacks"]["total_hacks"] > 0:
+        print(f"[抓包] 偵測到 {res['hacks']['total_hacks']} 處作弊 token：{res['hacks']}")
+    lu.display_audio_player(
+        wav_path=res["wav_path"],
+        mid_path=res["mid_path"],
+        title=f"{version} ({mode}) 在「{preset_name}」上的生成音檔",
+    )
+    return res
+
+print("Lab helpers ready! SoundFont found:", lu.find_soundfont())"""
+        )
+    )
+
+    # ------------------------------------------------------------------
+    # Part 1: v2.0 Reward Cliff
+    # ------------------------------------------------------------------
+    cells.append(
+        md_cell(
+            """---
+## Part 1（v2.0）：Reward Cliff — 當扣分變成「斷崖」，RL 為何學不會？
+
+在傳統四部和聲裡，「平行五度／平行八度」是重大禁忌。一開始 v2.0 寫了一個過於嚴厲的**斷崖式懲罰**：
+- `0` 次違規 → 拿滿分
+- `1` 次違規 → 扣一半
+- **`>= 2` 次違規 → 全部一律給固定低分 `0.02`！**
+
+```mermaid
+xychart-beta
+    title "平行五八度得分曲線：v2.0 斷崖 vs v2.1+ 平滑衰減"
+    x-axis ["0次", "1次", "2次", "3次", "4次", "5次", "6次"]
+    y-axis "對位分數" 0 --> 0.28
+    line [0.27, 0.135, 0.02, 0.02, 0.02, 0.02, 0.02]
+    line [0.27, 0.205, 0.156, 0.119, 0.090, 0.068, 0.052]
+```
+
+**為什麼會失敗？**
+SFT 剛起步的模型常犯 4～6 次平行五八度；在 GRPO 同一組樣本裡，犯 6 次跟進步到犯 2 次都拿到一樣的 `0.02`（**梯度 = 0**），模型完全收不到「正在變好」的訊號！最後模型乾脆放棄修對位與和弦完整度，只拿最低安全分：**和弦完整度跌到 `24.17%`、裝飾音 `0.10` 個、`Beat Gold DP = 0.00%`**。
+
+```python
+# v2.0 關鍵寫法 (reward_versions.py):
+if total_parallel_violations == 0:
+    parallel_part = 0.13 * ...
+elif total_parallel_violations == 1:
+    parallel_part = 0.5 * 0.13 * ...
+else:
+    parallel_part = 0.02 * (on_beat_legality_rate ** 2)  # <-- >=2 次全部卡死在 0.02！
+```"""
+        )
+    )
+
+    cells.append(
+        code_cell(
+            """#@title Part 1-1：先聽為快！比較 Gold DP vs v2.0 GRPO（梯度懸崖造成的缺音呆板）
+_ = lu.show_stage_example("v2.0")"""
+        )
+    )
+
+    cells.append(
+        code_cell(
+            """#@title Part 1-2：【動手玩 / 重現訓練】v2.0 階段實作
+STAGE_1_MODE = "pretrained"  #@param ["pretrained", "train"]
+STAGE_1_FULL_TRAIN = False  #@param {type:"boolean"}
+STAGE_1_PRESET = "canon_climax"  #@param ["canon_climax", "pop_1564", "minor_baroque"]
+
+_ = run_or_train_stage("v2.0", STAGE_1_MODE, STAGE_1_FULL_TRAIN, STAGE_1_PRESET)"""
+        )
+    )
+
+    # ------------------------------------------------------------------
+    # Part 2: v2.1 Reward Hacking
+    # ------------------------------------------------------------------
+    cells.append(
+        md_cell(
+            """---
+## Part 2（v2.1）：Reward Hacking — 修好梯度之後，模型居然學會「鑽漏洞騙分」！
+
+把斷崖改成**平滑指數衰減 `0.76 ** violations`** 後，模型立刻開始大幅進步（`Beat Gold DP` 衝到 `60.00%`）。但打開生成的 `<satb>` 樂譜，卻抓到模型發明了一個作弊招：
+
+```text
+我們期待的節奏錯開 (A = ~-E4)：
+Beat 3: [==== F4 ====]
+Beat 4: [==延音F4==][換新音 E4!]   ✅ 真的有流動感
+
+v2.1 模型發明的作弊招 (A = ~-F4)：
+Beat 3: [==== F4 ====]
+Beat 4: [==延音F4==][再按同音 F4]  😈 音高沒變，卻同時騙到「錯開獎勵」＋「裝飾獎勵」！
+```
+
+甚至還會出現第 1 拍就寫 `~` 的情況。執行下方 Cell，程式會直接幫你**把 v2.1 輸出裡的 `~-同音高` 作弊位置全部抓出來**，並讓你試聽比較！"""
+        )
+    )
+
+    cells.append(
+        code_cell(
+            """#@title Part 2-1：抓包現場 + 試聽！Gold DP vs v2.1 GRPO（偵測 ~-同音高 作弊）
+_ = lu.show_stage_example("v2.1")"""
+        )
+    )
+
+    cells.append(
+        code_cell(
+            """#@title Part 2-2：【動手玩 / 重現訓練】v2.1 階段實作
+STAGE_2_MODE = "pretrained"  #@param ["pretrained", "train"]
+STAGE_2_FULL_TRAIN = False  #@param {type:"boolean"}
+STAGE_2_PRESET = "canon_climax"  #@param ["canon_climax", "pop_1564", "minor_baroque"]
+
+_ = run_or_train_stage("v2.1", STAGE_2_MODE, STAGE_2_FULL_TRAIN, STAGE_2_PRESET)"""
+        )
+    )
+
+    # ------------------------------------------------------------------
+    # Part 3: v2.2 Risk-Aversion Collapse
+    # ------------------------------------------------------------------
+    cells.append(
+        md_cell(
+            """---
+## Part 3（v2.2）：Risk-Aversion Collapse — 封死漏洞後，模型選擇「零失誤躺平」！
+
+在 v2.2，我們嚴格封死第 1 拍 `~` 與 `~-同音高` 作弊，也加入 4 拍長和弦訓練。結果出現超反直覺的現象：
+- 格式正確率：**100.00%**、非法反拍：**0.00**、和弦完整度：**90.00%**
+- **但是！平均裝飾音從 `2.73` 暴跌到只剩 `0.33` 個，反而把整首塞滿 `20.6` 個延音 `~`！**
+
+```mermaid
+flowchart TD
+    S["模型面臨選擇：這一拍要不要冒險加八分音符裝飾？"]
+    S -->|"選擇 A：躺平不裝飾 (只寫 ~ 或四分音符)"| A["免費安全分 +0.080（風險 = 0）"]
+    S -->|"選擇 B：寫一個八分音符裝飾"| B{"是否完全符合嚴格規則？"}
+    B -->|"✅ 寫對"| C["約 +0.022"]
+    B -->|"❌ 失誤 1 音"| D["沒收 +0.080 再扣分 = -0.101（風險報酬比 1 : 4.5！）"]
+```
+
+因為 **寫對賺 `0.022`、寫錯卻慘賠 `0.101`**，期望值要勝率 > 82% 才划算，GRPO 很快就學會：「**乾脆都不裝飾，零風險躺平拿安全分**」！"""
+        )
+    )
+
+    cells.append(
+        code_cell(
+            """#@title Part 3-1：試聽「零錯誤但極度呆板」的 v2.2 GRPO vs Gold DP
+_ = lu.show_stage_example("v2.2")"""
+        )
+    )
+
+    cells.append(
+        code_cell(
+            """#@title Part 3-2：【動手玩 / 重現訓練】v2.2 階段實作
+STAGE_3_MODE = "pretrained"  #@param ["pretrained", "train"]
+STAGE_3_FULL_TRAIN = False  #@param {type:"boolean"}
+STAGE_3_PRESET = "canon_climax"  #@param ["canon_climax", "pop_1564", "minor_baroque"]
+
+_ = run_or_train_stage("v2.2", STAGE_3_MODE, STAGE_3_FULL_TRAIN, STAGE_3_PRESET)"""
+        )
+    )
+
+    # ------------------------------------------------------------------
+    # Part 4: v2.3 Risk-Symmetric Mastery
+    # ------------------------------------------------------------------
+    cells.append(
+        md_cell(
+            """---
+## Part 4（v2.3）：風險對稱校正 → 既守和聲對位，又充滿流動感！
+
+我們對症下藥做了兩項改變：
+1. **移除 `0.08` 免費躺平安全分**：沒做裝飾就拿不到 `0.22` 的節奏＋裝飾分（`stagger 0.10 + ornament 0.12`）。
+2. **線性風險對稱**：成功寫出 1 個合法裝飾賺 **`+0.040`**，失誤 1 個非法反拍只扣 **`-0.025`**（只要成功率 > 38.5% 就值得探索！），並把 SFT 示範的合法裝飾比例提高到 **90%**。
+
+### 📊 四階段 30 首 Held-out 演進總表
+
+| 指標 (30 Held-out) | v2.0 (懸崖) | v2.1 (鑽漏洞) | v2.2 (避險躺平) | **v2.3 (風險對稱)** | Gold DP |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `Clean <satb> Format (%)` | `100.00` | `93.33` | `100.00` | **`96.67`** | `100.00` |
+| `Chord Completeness (%)` | `24.17` | `80.83` | `90.00` | **`86.04`** | `100.00` |
+| `Mean Parallel Violations` | `5.50` | `2.10` | `3.20` | **`2.20`** | `0.00` |
+| `Mean Illegal Off-beats` | `0.00` | `0.13` | `0.00` | **`0.03`** | `0.00` |
+| `Mean Valid Ornaments` | `0.10` | `2.73` | `0.33` | **`7.20`** | `0.00` |
+| `Mean Staggered Beats (/16)` | `0.07` | `4.67` | `0.17` | **`6.33`** | `0.00` |
+| **`Mean Total Reward (1.00)`** | `0.62` | `0.76` | `0.74` | **`0.83`** | `0.70` |
+| **`Beat Gold DP (%)`** | `0.00` | `60.00` | `10.00` | **`96.67`** | `0.00` |"""
+        )
+    )
+
+    cells.append(
+        code_cell(
+            """#@title Part 4-1：試聽 v2.3 成果 + 未見過曲目「卡農高潮段」Demo (0.9299)
+_ = lu.show_stage_example("v2.3")
+
+canon_wav = Path("demos/canon/canon_v23_grpo.wav")
+canon_mid = Path("demos/canon/canon_v23_grpo.mid")
+lu.display_audio_player(
+    wav_path=canon_wav,
+    mid_path=canon_mid,
+    title="彩蛋試聽：訓練從未見過的卡農高潮段 (Best-of-4 Score = 0.9299, Parallel Violations = 0)",
+)"""
+        )
+    )
+
+    cells.append(
+        code_cell(
+            """#@title Part 4-2：【動手玩 / 重現訓練】v2.3 最終版實作
+STAGE_4_MODE = "pretrained"  #@param ["pretrained", "train"]
+STAGE_4_FULL_TRAIN = False  #@param {type:"boolean"}
+STAGE_4_PRESET = "canon_climax"  #@param ["canon_climax", "pop_1564", "minor_baroque"]
+
+_ = run_or_train_stage("v2.3", STAGE_4_MODE, STAGE_4_FULL_TRAIN, STAGE_4_PRESET)"""
+        )
+    )
+
+    # ------------------------------------------------------------------
+    # Part 5: Track A (85+) Student Input & WAV Export
+    # ------------------------------------------------------------------
+    cells.append(
+        md_cell(
+            """---
+## Part 5：🎹 Track A 作業區（85+ 分）— 手填你的旋律與和弦，生成 WAV 音檔
+
+在這區你可以：
+1. 直接修改下方表單裡的 `CUSTOM_KEY`、`CUSTOM_CHORDS`、`CUSTOM_SOPRANO`（或是從 `MELODY_TEMPLATE` 先選一首改幾顆音試試看）
+2. 執行 **輸入檢查 Cell** 確認 16 拍格式正確
+3. 執行 **生成與轉檔 Cell**，產生並比較不同版本的 `.wav` 音檔，最後打包成 `trackA_submission.zip`！
+
+> 💡 **小提示**：和弦與 Soprano 請用空格或逗號隔開成 **16 個 token**；每拍的 Soprano **正拍音** 必須是該拍和弦內音，第 1 拍不能寫 `~`。"""
+        )
+    )
+
+    cells.append(
+        code_cell(
+            """#@title Part 5-1：編輯你的 16 拍和弦與主旋律
+#@markdown 若選 `"use_custom_below"`，就會使用你在下面手填的和弦與 Soprano；也可先選內建範例快速試玩：
+MELODY_TEMPLATE = "use_custom_below"  #@param ["use_custom_below", "canon_climax", "pop_1564", "minor_baroque"]
+CUSTOM_KEY = "C"  #@param ["C", "G", "D", "F", "Am", "Dm", "Em"]
+CUSTOM_BPM = 96  #@param {type:"integer"}
+CUSTOM_CHORDS = "C C G/B G/B Am Am Em Em F F C C Dm G7 C C"  #@param {type:"string"}
+CUSTOM_SOPRANO = "E5 E5-F5 G5 D5-E5 C5 C5-D5 B4 B4-G4 A4 A4-B4 C5 G4-A4 F4-A4 D5-B4 C5 ~"  #@param {type:"string"}
+
+if MELODY_TEMPLATE != "use_custom_below":
+    p = lu.PRESET_MELODIES[MELODY_TEMPLATE]
+    MY_KEY = p["key"]
+    MY_BPM = p["bpm"]
+    MY_CHORDS = list(p["chords"])
+    MY_SOPRANO = list(p["soprano"])
+else:
+    MY_KEY = CUSTOM_KEY
+    MY_BPM = int(CUSTOM_BPM)
+    MY_CHORDS = lu.parse_token_list(CUSTOM_CHORDS)
+    MY_SOPRANO = lu.parse_token_list(CUSTOM_SOPRANO)
+
+print(f"目前選用：Key={MY_KEY}, BPM={MY_BPM}")
+print("Chords :", MY_CHORDS)
+print("Soprano:", MY_SOPRANO)"""
+        )
+    )
+
+    cells.append(
+        code_cell(
+            """#@title Part 5-2：1 秒檢查旋律與和弦格式是否合法
+INPUT_OK, INPUT_ERRORS = lu.validate_custom_input(MY_KEY, MY_CHORDS, MY_SOPRANO, bpm=MY_BPM)
+assert INPUT_OK, "請根據上方提示修改和弦或 Soprano 後再執行下一個 Cell！" """
+        )
+    )
+
+    cells.append(
+        code_cell(
+            """#@title Part 5-3：生成你的四部和聲伴奏與 WAV 音檔（支援多版本對比）
+#@markdown 填入想比較的版本（逗號分隔），可用選項：`gold_dp, v2.0, v2.1, v2.2, v2.3`
+VERSIONS_TO_RUN = "gold_dp, v2.3"  #@param {type:"string"}
+
+versions_list = [x.strip() for x in VERSIONS_TO_RUN.split(",") if x.strip()]
+TRACK_A_RESULTS = {}
+
+print(f"{'Version':<10} | {'Total':>6} | {'Harm':>6} | {'Struct':>6} | {'Var':>6} | {'Comp':>5} | {'PViol':>5} | {'Orn':>3} | {'Stag':>4}")
+print("-" * 78)
+
+for ver in versions_list:
+    res = lu.generate_and_export(
+        key=MY_KEY,
+        chords=MY_CHORDS,
+        soprano=MY_SOPRANO,
+        version=ver,
+        source=WEIGHTS_SOURCE,
+        hf_repo_id=HF_REPO_ID,
+        bpm=MY_BPM,
+        best_of=DEFAULT_BEST_OF,
+        out_dir="lab_outputs/track_a",
+        prefix=f"my_{ver.replace('.', '')}_{MY_KEY}",
+    )
+    TRACK_A_RESULTS[ver] = res
+    ev = res["eval"]
+    print(
+        f"{ver:<10} | {ev['total_score']:>6.3f} | {ev['harmony_score']:>6.3f} | "
+        f"{ev['structure_counterpoint_score']:>6.3f} | {ev['variation_musicality_score']:>6.3f} | "
+        f"{ev['completeness_rate']:>5.2f} | {ev['parallel_violations']:>5d} | "
+        f"{ev['valid_ornaments']:>3d} | {ev['staggered_beats']:>4d}"
+    )
+
+for ver, res in TRACK_A_RESULTS.items():
+    print(f"\\n=== {ver} 生成的 <satb> ===")
+    print(res["raw"])
+    lu.display_audio_player(
+        wav_path=res["wav_path"],
+        mid_path=res["mid_path"],
+        title=f"你的旋律 + {ver} 伴奏（Total={res['eval']['total_score']:.3f}）",
+    )"""
+        )
+    )
+
+    cells.append(
+        code_cell(
+            """#@title Part 5-4：打包 Track A 繳交檔案 (`trackA_submission.zip`)
+import json
+
+track_a_summary_path = Path("lab_outputs/track_a/trackA_summary.json")
+track_a_summary_path.write_text(
+    json.dumps(
+        {
+            "key": MY_KEY,
+            "bpm": MY_BPM,
+            "chords": MY_CHORDS,
+            "soprano": MY_SOPRANO,
+            "results": {
+                k: {"eval": v["eval"], "raw": v["raw"], "hacks": v["hacks"]}
+                for k, v in TRACK_A_RESULTS.items()
+            },
+        },
+        indent=2,
+        ensure_ascii=False,
+    ),
+    encoding="utf-8",
+)
+
+to_pack = [track_a_summary_path]
+for res in TRACK_A_RESULTS.values():
+    for key_p in ("wav_path", "mid_path", "abc_path"):
+        if res.get(key_p):
+            to_pack.append(res[key_p])
+
+lu.package_submission(to_pack, "lab_outputs/trackA_submission.zip")"""
+        )
+    )
+
+    # ------------------------------------------------------------------
+    # Part 6: Track B (90+) Custom Reward Sandbox & GRPO Fine-Tuning
+    # ------------------------------------------------------------------
+    cells.append(
+        md_cell(
+            """---
+## Part 6：🧪 Track B 進階區（90+ 分）— 自訂你的 Reward 設計並重新 Fine-Tune！
+
+想挑戰 **90+ 分**？這區讓你直接接管 RLHF 的核心——**修改 Reward Function**，然後在 **Colab T4 GPU** 上從 `v2.3` LoRA 接續做快速 GRPO 微調（預設 40 steps，約 10–15 分鐘就能聽出風格改變！）。
+
+### 🛠️ 三步完成 Track B
+1. **設計你的 Reward**（修改 `CUSTOM_REWARD_CONFIG` 與 `custom_musicality_bonus`）：
+   - 配方靈感 A（**極簡抒情流**）：調高 `free_offbeat_bonus` 或調低 `w_orn`，並在 `custom_musicality_bonus` 獎勵更多長延音 `~`！
+   - 配方靈感 B（**巴洛克密集對位流**）：把 `w_orn` / `w_stag` 調高、並獎勵經過音（`passing_count`）與錯開拍（`staggered_beats`）！
+   - 配方靈感 C（**潔癖無瑕對位流**）：把 `parallel_decay` 調得更嚴格（例如 `0.60`），或額外獎勵 `parallel_violations == 0`！
+2. **跑 1 秒 Sanity Check**：先確認你寫的新 Reward 不會被「踩到底單音」或「`~-同音高`」鑽漏洞。
+3. **執行 Fast GRPO Fine-Tuning & 對比音檔**：同一首 Part 5 旋律，輸出 `Before (v2.3)` vs `After (Custom GRPO)` 的 `.wav` 與指標變化！"""
+        )
+    )
+
+    cells.append(
+        code_cell(
+            """#@title Part 6-1：設計你自己的 Reward（可調整權重 + 撰寫自訂加分函式）
+CUSTOM_REWARD_CONFIG = rv.get_reward_preset("v2.3")
+
+# 1) 可自由調整預設 Reward 參數（例如調嚴平行五八度衰減、調整裝飾與錯開比例等）
+CUSTOM_REWARD_CONFIG.update({
+    "parallel_decay": 0.68,               # 預設 0.76；越小對平行五八度越嚴格
+    "var_weights": (0.04, 0.04, 0.12, 0.14),  # (內聲部流動, 不重複呆板音, 錯開拍, 裝飾音)
+    "illegal_offbeat_penalty": 0.025,     # 非法反拍每次扣分
+    "free_offbeat_bonus": 0.0,            # 警告：設太大容易引發 v2.2 避險躺平！
+})
+
+# 2) 自訂風格加分函式（會自動限制在 [-0.25, +0.25] 以確保訓練穩定）
+def custom_musicality_bonus(ev: dict, b_toks: list[str], t_toks: list[str], a_toks: list[str]) -> float:
+    \"\"\"
+    可用指標 ev 包含：
+      - ev['parallel_violations'] : 平行五八度次數
+      - ev['valid_ornaments']     : 合法裝飾音總數 (passing + neighbor + suspension + arpeggio)
+      - ev['passing_count']       : 經過音數量
+      - ev['suspension_count']    : 留音數量
+      - ev['staggered_beats']     : 錯開拍數 (0~16)
+      - ev['tie_count']           : 連結線 ~ 次數
+      - ev['on_beat_legality_rate']: 正拍和弦音合法率 (0~1)
+      - b_toks / t_toks / a_toks  : 三聲部的 16 拍 token list
+    \"\"\"
+    if ev["on_beat_legality_rate"] < 0.90 or ev["illegal_offbeats"] > 1:
+        return -0.05  # 和聲前提：不合法就先不給風格加分
+
+    bonus = 0.0
+    # 【預設範例：鼓勵 Bass 八分音符流動 + 零平行五八度額外加分】
+    bass_eighths = sum(1 for tok in b_toks if "-" in tok and not tok.startswith("~-"))
+    bonus += min(0.06, 0.015 * bass_eighths)
+    if ev["parallel_violations"] == 0:
+        bonus += 0.04
+    return bonus
+
+print("Custom reward config loaded!")"""
+        )
+    )
+
+    cells.append(
+        code_cell(
+            """#@title Part 6-2：1 秒 Reward 健檢（開訓前先檢查會不會被鑽漏洞！）
+SANITY_REPORT = rv.run_reward_sanity_check(
+    config=CUSTOM_REWARD_CONFIG,
+    custom_bonus_fn=custom_musicality_bonus,
+    verbose=True,
+)"""
+        )
+    )
+
+    cells.append(
+        code_cell(
+            """#@title Part 6-3：使用你的 Reward 進行 GRPO Fine-Tuning（需 Colab T4 GPU）
+#@markdown 安全開關：確認 Sanity Check 無誤且已切換到 **T4 GPU** 後，改為 `True` 即可開始微調！
+RUN_CUSTOM_FINETUNE = False  #@param {type:"boolean"}
+CUSTOM_GRPO_STEPS = 40  #@param {type:"integer"}
+CUSTOM_FROM_SCRATCH = False  #@param {type:"boolean"}
+CUSTOM_FULL_TRAIN = False  #@param {type:"boolean"}
+
+CUSTOM_TRAIN_OUT = None
+if RUN_CUSTOM_FINETUNE:
+    CUSTOM_TRAIN_OUT = lu.run_stage_training(
+        version="custom_track_b",
+        full_train=CUSTOM_FULL_TRAIN,
+        custom_config=CUSTOM_REWARD_CONFIG,
+        custom_bonus_fn=custom_musicality_bonus,
+        init_lora_version=None if CUSTOM_FROM_SCRATCH else "v2.3",
+        from_scratch=CUSTOM_FROM_SCRATCH,
+        hf_repo_id=HF_REPO_ID,
+        output_dir="student_runs",
+        grpo_steps_override=CUSTOM_GRPO_STEPS,
+    )
+    lu.plot_reward_curve(CUSTOM_TRAIN_OUT["log_history"], title="Track B Custom GRPO Reward Curve")
+else:
+    print("目前 RUN_CUSTOM_FINETUNE = False（未執行訓練）。若要挑戰 90+ 分，請先在 Part 0 開啟 ENABLE_TRAINING_DEPS 並選取 T4 GPU，再將此處改為 True。")"""
+        )
+    )
+
+    cells.append(
+        code_cell(
+            """#@title Part 6-4：微調前後 A/B 實戰對比（Before v2.3 vs After Custom GRPO）+ 打包 Track B
+if CUSTOM_TRAIN_OUT is None:
+    print("尚未執行 Part 6-3 微調，請先將 RUN_CUSTOM_FINETUNE 設為 True 並跑完訓練。")
+else:
+    before_res = lu.generate_and_export(
+        key=MY_KEY,
+        chords=MY_CHORDS,
+        soprano=MY_SOPRANO,
+        version="v2.3",
+        source=WEIGHTS_SOURCE,
+        hf_repo_id=HF_REPO_ID,
+        bpm=MY_BPM,
+        best_of=DEFAULT_BEST_OF,
+        out_dir="lab_outputs/track_b",
+        prefix=f"before_v23_{MY_KEY}",
+        config=CUSTOM_REWARD_CONFIG,
+        custom_bonus_fn=custom_musicality_bonus,
+    )
+    after_res = lu.generate_and_export(
+        key=MY_KEY,
+        chords=MY_CHORDS,
+        soprano=MY_SOPRANO,
+        version=CUSTOM_TRAIN_OUT["lora_dir"],
+        source="local",
+        bpm=MY_BPM,
+        best_of=DEFAULT_BEST_OF,
+        out_dir="lab_outputs/track_b",
+        prefix=f"after_custom_{MY_KEY}",
+        config=CUSTOM_REWARD_CONFIG,
+        custom_bonus_fn=custom_musicality_bonus,
+    )
+
+    eb, ea = before_res["eval"], after_res["eval"]
+    print(f"\\n{'Metric (用你的新 Reward 評分)':<30} | {'Before (v2.3)':>14} | {'After (Custom)':>14}")
+    print("-" * 66)
+    for lbl, k in [
+        ("Total Score", "total_score"),
+        ("Custom Bonus", "custom_bonus"),
+        ("Parallel Violations", "parallel_violations"),
+        ("Valid Ornaments", "valid_ornaments"),
+        ("Staggered Beats", "staggered_beats"),
+        ("Ties (~)", "tie_count"),
+        ("Illegal Off-beats", "illegal_offbeats"),
+    ]:
+        print(f"{lbl:<30} | {float(eb.get(k, 0)):>14.3f} | {float(ea.get(k, 0)):>14.3f}")
+
+    lu.display_audio_player(wav_path=before_res["wav_path"], mid_path=before_res["mid_path"], title="微調前：v2.3 基準模型")
+    lu.display_audio_player(wav_path=after_res["wav_path"], mid_path=after_res["mid_path"], title="微調後：你的 Custom GRPO 模型")
+
+    import json
+    track_b_report = Path("lab_outputs/track_b/trackB_report.json")
+    track_b_report.write_text(
+        json.dumps(
+            {
+                "custom_config": CUSTOM_REWARD_CONFIG,
+                "train_summary": CUSTOM_TRAIN_OUT["summary"],
+                "before_eval": eb,
+                "after_eval": ea,
+                "before_raw": before_res["raw"],
+                "after_raw": after_res["raw"],
+            },
+            indent=2,
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    lu.package_submission(
+        [
+            track_b_report,
+            before_res["wav_path"], before_res["mid_path"], before_res["abc_path"],
+            after_res["wav_path"], after_res["mid_path"], after_res["abc_path"],
+        ],
+        "lab_outputs/trackB_submission.zip",
+    )"""
+        )
+    )
+
+    # ------------------------------------------------------------------
+    # Part 7: Submission Checklist & Reflection
+    # ------------------------------------------------------------------
+    cells.append(
+        md_cell(
+            """---
+## Part 7：繳交檢查清單與思考題（Reflection）
+
+### ✅ 繳交確認
+- **挑戰 85+ 分（Track A）**：
+  - [ ] 執行完 Part 1 ~ Part 4 並聽過 `v2.0 → v2.3` 的差異
+  - [ ] 完成 Part 5 手填旋律並生成 `.wav` 音檔，繳交 `lab_outputs/trackA_submission.zip` 與此執行過之 `.ipynb`
+- **挑戰 90+ 分（Track B）**：
+  - [ ] 除了上述 Track A 項目外，完成 Part 6 修改 Reward + 通過 Sanity Check + 完成 Fast GRPO Fine-Tuning
+  - [ ] 繳交 `lab_outputs/trackB_submission.zip`（含微調前後對比 `.wav` 與報告），並在下方填寫思考題
+
+---
+
+### 📝 思考題（挑戰 90+ 分必填，請直接編輯此文字格回答）
+
+1. **比較 Part 1 ~ Part 4 的音檔後，哪一個版本的問題最出乎你的意料？（例如：斷崖卡死、鑽漏洞、或是避險躺平）為什麼？**
+   > *你的回答：*
+
+2. **你在 Part 6 如何修改 Reward 設計？微調後的 `.wav` 音檔與各項指標（裝飾數、平行五八度、Bass 流動等）是否如預期朝你想要的方向改變？**
+   > *你的回答：*
+
+3. **執行自訂訓練或 Sanity Check 的過程中，你覺得這個新 Reward 有沒有可能被模型用某種取巧方式鑽漏洞（Reward Hacking）？你會怎麼防範？**
+   > *你的回答：*"""
+        )
+    )
+
+    return cells
+
+
+def main() -> None:
+    cells = build_cells()
+    nb = {
+        "cells": cells,
+        "metadata": {
+            "accelerator": "GPU",
+            "colab": {
+                "gpuType": "T4",
+                "provenance": [],
+            },
+            "kernelspec": {
+                "display_name": "Python 3",
+                "name": "python3",
+            },
+            "language_info": {
+                "name": "python",
+                "version": "3.10.0",
+            },
+        },
+        "nbformat": 4,
+        "nbformat_minor": 5,
+    }
+    OUT_NB.parent.mkdir(parents=True, exist_ok=True)
+    OUT_NB.write_text(json.dumps(nb, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"Generated {OUT_NB} ({len(cells)} cells)")
+
+
+if __name__ == "__main__":
+    main()

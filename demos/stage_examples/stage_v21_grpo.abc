@@ -1,0 +1,14 @@
+X:1
+T:v2.1 GRPO Example
+M:4/4
+L:1/8
+K:C
+%%score (1 2) (3 4)
+V:1 clef=treble name="Soprano"
+"C"G2 G2 "F/A"A B c2 | "G"B c d2 "C"e f e2 | "Am"c4 "Dm"d2 "F"c2 | "G"B2 "G7"d2 "C"e2 c2 |
+V:2 clef=treble name="Alto"
+G4 F3 F | D3 D G3 G- | G E2 A F2 F2 | D2 D2 G3 G |
+V:3 clef=bass name="Tenor"
+E,4 C,2 C,2 | B,2 B,2 E,2 C2 | C2 C2 A,2 A,2 | B,2 B,2 E,2 E,2 |
+V:4 clef=bass name="Bass"
+C,2 C,2 A,,2 A,,2 | G,,2 G,,2 C,2 C,2 | A,,2 A,,2 D,2 F,,2 | G,,2 G,,2 C,2 C,2 |

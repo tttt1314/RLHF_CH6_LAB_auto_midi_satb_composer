@@ -75,20 +75,38 @@
 
 ---
 
-## 5. 快速開始 (Quickstart)
+## 5. 學生實驗 Notebook 導覽與快速開始 (Quickstart)
+
+### 🎓 學生友善教學版（推薦）：[`notebooks/RLHF_CH6_LAB_SATB_Composer.ipynb`](notebooks/RLHF_CH6_LAB_SATB_Composer.ipynb)
+
+本實驗室提供兩條完成軌道，讓不同算力與興趣的同學都能體驗 RLHF Reward Engineering：
+
+- **Track A（85+ 分，CPU / Colab 免費版即可）**：
+  1. **Part 1 ~ Part 4**：逐步體驗 `v2.0`（Reward Cliff）→ `v2.1`（`~-同音高` Reward Hacking 抓包現場）→ `v2.2`（1:4.5 避險躺平）→ `v2.3`（風險對稱校正），每個 Part 皆附 `Gold DP` vs `GRPO` **即時音檔比較播放器**，也可切換 `"pretrained"` / `"train"`。
+  2. **Part 5**：手填自訂 16 拍和弦與 Soprano 主旋律（含防呆檢查），生成並試聽 `.wav` 伴奏音檔，匯出 `trackA_submission.zip`。
+- **Track B（90+ 分，需 Colab T4 GPU）**：
+  - 在 **Part 6** 修改 `CUSTOM_REWARD_CONFIG` 與 `custom_musicality_bonus()` → 執行 1 秒防漏洞健檢 → 從 `v2.3` LoRA 接續進行快速 GRPO 微調（~10–15 分鐘）→ 比較微調前後 `.wav` 與指標差異並匯出 `trackB_submission.zip`。
+
+### 上傳 v2.0–v2.3 預訓權重到 Hugging Face Hub（教師／助教設定）
+
+```bash
+huggingface-cli login
+python3 scripts/upload_weights_hf.py --repo_id <your-hf-username>/satb-grpo-v2-lab
+```
+
+學生在 Notebook Part 0 填入 `HF_REPO_ID` 後，即可自動下載任一版本權重。
 
 ### 執行單元測試（不需 GPU）
 
 ```bash
-pip install -r requirements.txt  # 僅跑核心測試只需 mido, matplotlib, numpy
+pip install -r requirements.txt  # 僅跑核心與 Lab 測試只需 mido, matplotlib, numpy
 python3 test_satb_v2.py
+python3 test_lab_modules.py
 ```
 
-### 在 Google Colab T4 執行完整 SFT + GRPO 實驗
+### 研究參考版 Notebook 與本機／雲端 CLI
 
-開啟 [`notebooks/qwen_satb_v2_colab_t4.ipynb`](notebooks/qwen_satb_v2_colab_t4.ipynb) 並選取 **T4 GPU** 執行即可（已與 `satb_v2_core.py` 完整同步至 v2.3）。
-
-### 在本機 / 雲端 GPU CLI 訓練與推論
+- 研究版完整一體腳本：[`notebooks/qwen_satb_v2_colab_t4.ipynb`](notebooks/qwen_satb_v2_colab_t4.ipynb)
 
 ```bash
 # 完整 3-stage Base -> SFT -> GRPO 訓練 + Unseen Canon 自動推論
@@ -98,7 +116,7 @@ python3 train_satb_v2_sft_grpo.py --output_dir out_v23
 python3 infer_canon.py
 ```
 
-> **注意**：`checkpoints/final_lora_v23/`（約 148 MB LoRA 權重）與 `*.wav` 音檔已保留於本機資料夾中方便直接推論與試聽，並透過 `.gitignore` 排除於 Git 版本控制之外；所有 `.py`、`.ipynb`、評測 `.json`/`.log` 以及 Showcase / Canon `.mid` 與 `.abc` 皆納入 Git 管理。
+> **注意**：`checkpoints/final_lora_v20` ~ `final_lora_v23` 與 `*.wav` 音檔已保留於本機資料夾中方便直接推論與試聽，並透過 `.gitignore` 排除於 Git 版本控制之外；所有 `.py`、`.ipynb`、評測 `.json`/`.log` 以及各階段／Showcase / Canon `.mid` 與 `.abc` 皆納入 Git 管理。
 
 ---
 
@@ -110,18 +128,26 @@ RLHF_CH6_LAB_auto_midi_satb_composer/
 ├── requirements.txt
 ├── .gitignore
 ├── satb_v2_core.py              # 和聲/對位/節奏解析器、DP 解答器、資料集與 5 項 GRPO Reward
+├── reward_versions.py           # v2.0->v2.3 預設 Reward 切換、作弊偵測、Sanity Check 與自訂 Reward 介面
+├── lab_utils.py                 # 學生輸入檢查、跨平台(CUDA/MPS/CPU)載入、WAV 轉檔播放與快速訓練封裝
 ├── train_satb_v2_sft_grpo.py    # 3-stage (Base -> SFT -> GRPO) 訓練與 Canon 自動評測主程式
-├── test_satb_v2.py              # 完整單元與不變量測試 (Gold/Tie/Ornament DP, Reward symmetry 等)
+├── test_satb_v2.py              # 核心對位與不變量單元測試
+├── test_lab_modules.py          # Lab 模組、預設旋律、Stage Examples 與學生 Notebook AST 測試
 ├── infer_canon.py               # v2.3 LoRA 卡農高潮段獨立推論與音檔匯出腳本
 ├── patch_train_v22.py           # 既有 LoRA 接續訓練腳本
+├── scripts/
+│   ├── build_stage_examples.py  # 從實驗紀錄匯出 Part 1~4 A/B 比較音檔與清單
+│   ├── build_student_notebook.py# 產生學生版 Lab Notebook
+│   └── upload_weights_hf.py     # 一鍵上傳 v2.0~v2.3 LoRA 權重至 Hugging Face Hub
 ├── notebooks/
-│   └── qwen_satb_v2_colab_t4.ipynb
+│   ├── RLHF_CH6_LAB_SATB_Composer.ipynb  # 學生友善互動版 Lab (Track A 85+ / Track B 90+)
+│   └── qwen_satb_v2_colab_t4.ipynb       # 原始研究版 T4 實驗 Notebook
 ├── demos/
-│   ├── canon/                   # Unseen Canon Climax MIDI / ABC (.wav 本機保留、Git 忽略)
-│   └── showcase/                # 3 首 Held-out A/B Showcase MIDI / ABC (.wav 本機保留、Git 忽略)
+│   ├── stage_examples/          # Part 1~4 各階段 Gold DP vs GRPO 對比 MIDI/ABC (.wav 本機保留)
+│   ├── canon/                   # Unseen Canon Climax MIDI / ABC (.wav 本機保留)
+│   └── showcase/                # 3 首 Held-out A/B Showcase MIDI / ABC (.wav 本機保留)
 ├── results/
 │   ├── v2_3/                    # v2.3 完整評測 JSON、GRPO log、Canon 結果與 run_v23.log
 │   └── ablation/                # v2.0 / v2.1 / v2.2 消融實驗評測紀錄
-└── checkpoints/                 # 本機 v2.3 LoRA 權重 (Git 忽略)
-    └── final_lora_v23/
+└── checkpoints/                 # 本機 v2.0~v2.3 LoRA 權重 (Git 忽略)
 ```
