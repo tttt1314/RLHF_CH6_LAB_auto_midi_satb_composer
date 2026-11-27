@@ -163,6 +163,8 @@ def build_counterpoint_staff_figure() -> Path:
     ax.set_title("3. 合法裝飾音與連結線 (Reward +0.040 / 個)", fontsize=11.5, fontweight="bold", color="#1e293b", pad=8)
 
     ax.text(5.0, 13.3, "[OK] Beat 1 -> Beat 2：經過音 E4-F4->G4 + Tenor 延音 (~)", fontsize=10, fontweight="bold", color="#15803d", ha="center")
+    ax.text(3.1, -1.35, "Beat 1 (1拍)", fontsize=8.5, color="#475569", ha="center")
+    ax.text(7.1, -1.35, "Beat 2 (1拍)", fontsize=8.5, color="#475569", ha="center")
     draw_note(ax, 2.5, "C5", "treble", "#334155", "up", stem_len=1.7, label="S: C5", label_dx=-0.88)
     draw_note(ax, 6.8, "B4", "treble", "#334155", "up", stem_len=1.7, label="S: B4", label_dx=0.88)
     ya1 = draw_note(ax, 2.5, "E4", "treble", "#15803d", "down", stem_len=1.8, label="E4", label_dx=-0.55)
@@ -170,7 +172,7 @@ def build_counterpoint_staff_figure() -> Path:
     ax.plot([2.5 - 0.18, 4.0 - 0.18], [ya1 - 1.8, ya2 - 2.05], color="#15803d", lw=3.6, zorder=5)
     draw_note(ax, 6.8, "G4", "treble", "#15803d", "down", stem_len=1.8, label="G4", label_dx=0.58)
     y_tie1 = draw_note(ax, 2.5, "G3", "bass", "#0284c7", "down", stem_len=1.7, label="T: G3", label_dx=-0.78)
-    draw_note(ax, 6.8, "G3", "bass", "#0284c7", "down", stem_len=1.7, hollow=True, label="T: ~ (延音)", label_dx=1.02)
+    draw_note(ax, 6.8, "G3", "bass", "#0284c7", "down", stem_len=1.7, hollow=False, label="T: ~ (連結延音)", label_dx=1.18)
     ax.add_patch(Arc((4.65, y_tie1 + 0.55), width=3.9, height=1.15, theta1=10, theta2=170, color="#0284c7", lw=2.0))
 
     ax = axes[1, 1]
@@ -186,10 +188,14 @@ def build_counterpoint_staff_figure() -> Path:
     ax.text(2.95, 5.65, "跳進 +9 半音 = Illegal NCT", fontsize=8.5, fontweight="bold", color="#b91c1c", ha="center")
 
     ax.text(7.5, 13.3, "[HACK] v2.1 假錯開 (~-同音高)", fontsize=9.8, fontweight="bold", color="#b45309", ha="center")
-    yh1 = draw_note(ax, 6.2, "A4", "treble", "#b45309", "down", stem_len=1.7, label="A4", label_dx=-0.52)
-    draw_note(ax, 7.5, "A4", "treble", "#b45309", "down", stem_len=1.7, hollow=True, label="~", label_dy=0.72)
-    draw_note(ax, 8.8, "A4", "treble", "#b45309", "down", stem_len=1.7, label="-A4(!)", label_dx=0.68)
-    ax.add_patch(Arc((6.85, yh1 + 0.48), width=1.2, height=0.8, theta1=10, theta2=170, color="#b45309", lw=1.8))
+    ax.plot([6.85, 6.85], [7.5, 11.5], color="#cbd5e1", lw=1.0, ls=":")
+    ax.text(6.05, -1.35, "Beat 1 (A4)", fontsize=8.2, color="#475569", ha="center")
+    ax.text(8.25, -1.35, "Beat 2 (~-A4 兩八分)", fontsize=8.2, color="#475569", ha="center")
+    yh1 = draw_note(ax, 5.95, "A4", "treble", "#b45309", "down", stem_len=1.7, hollow=False, label="A4", label_dx=-0.45)
+    yh2 = draw_note(ax, 7.55, "A4", "treble", "#b45309", "down", stem_len=1.7, hollow=False, label="~", label_dy=0.75)
+    yh3 = draw_note(ax, 8.85, "A4", "treble", "#b45309", "down", stem_len=1.7, hollow=False, label="-A4(!)", label_dx=0.65)
+    ax.plot([7.55 - 0.18, 8.85 - 0.18], [yh2 - 1.7, yh3 - 1.7], color="#b45309", lw=3.6, zorder=5)
+    ax.add_patch(Arc((6.75, yh1 + 0.48), width=1.45, height=0.85, theta1=10, theta2=170, color="#b45309", lw=1.8))
     ax.text(7.5, 5.65, "前拍與反拍同音高 -> 判定作弊!", fontsize=8.5, fontweight="bold", color="#b45309", ha="center")
 
     for ax_i in axes.flat:
