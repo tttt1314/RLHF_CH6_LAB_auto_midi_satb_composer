@@ -3,22 +3,34 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+ASSETS_DIR = REPO_ROOT / "assets"
 OUT_NB = REPO_ROOT / "notebooks" / "RLHF_CH6_LAB_SATB_Composer.ipynb"
 
 
-def md_cell(text: str) -> dict:
+def md_cell(text: str, image_names: list[str] | None = None) -> dict:
     lines = [line + "\n" for line in text.rstrip("\n").splitlines()]
     if lines:
         lines[-1] = lines[-1].rstrip("\n")
-    return {
+    cell: dict = {
         "cell_type": "markdown",
         "metadata": {},
         "source": lines,
     }
+    if image_names:
+        attachments = {}
+        for fname in image_names:
+            img_path = ASSETS_DIR / fname
+            if not img_path.exists():
+                raise FileNotFoundError(f"Missing figure asset: {img_path}")
+            b64 = base64.b64encode(img_path.read_bytes()).decode("ascii")
+            attachments[fname] = {"image/png": b64}
+        cell["attachments"] = attachments
+    return cell
 
 
 def code_cell(code: str) -> dict:
@@ -65,6 +77,111 @@ def build_cells() -> list[dict]:
 - `~`：延音連結線（Tie），延續前一拍的音高，避免呆板重複彈奏
 - `~-G4`：前半拍延音 ＋ 後半拍反拍換新音 `G4`（錯開節奏 / 留音解決）
 - ⚠️ **嚴格規則**：第 1 拍禁止使用 `~` 或 `~-note`，且 `~-同音高` 屬於無效作弊。"""
+        )
+    )
+
+    # ------------------------------------------------------------------
+    # Theory Intro 0-A: Counterpoint as RL Environment (Musical Staff)
+    # ------------------------------------------------------------------
+    cells.append(
+        md_cell(
+            """---
+## 0-A：認識 RL 環境 — 用五線譜看懂「對位法」與 Reward / Penalty
+
+在強化學習（RL）裡，我們一定要先問：**模型是跟誰互動？分數從哪裡來？**
+在這個作曲 Lab 裡，**古典四部和聲與對位法（Counterpoint）就是我們的 RL 環境**——它會嚴格檢驗模型寫出的每一個音符與聲部關係，直接給出 **Reward（加分）** 與 **Penalty（扣分）**：
+
+![用五線譜看懂對位法環境：RL 的加分與扣分從何而來](attachment:counterpoint_staff_intro.png)
+
+### 五項可驗證獎勵總覽（滿分 = `1.00`）
+
+| 獎勵項目 | 權重 | 對應音樂／對位規則（五線譜上的檢查） |
+| :--- | :---: | :--- |
+| **1. Format** | `0.10` | `<satb>` 標籤完整、16 拍格式正確、第 1 拍不含違規延音 `~` |
+| **2. Harmony** | `0.28` | 正拍和弦內音正確率、Bass 根音／轉位吻合、三/七和弦音組完整度 |
+| **3. Structure & Counterpoint** | `0.27` | `B ≤ T ≤ A ≤ S` 不交叉、相鄰聲部間距 ≤ 一個八度、**平行五/八度**以 $0.76^{\text{violations}}$ 平滑扣分 |
+| **4. Variation & Musicality** | `0.30` | 內聲部流動 (`0.04`) + 不呆板重複起音 (`0.04`) + 異拍錯開 (`0.10`) + 合法裝飾音 (`0.12`) − 非法反拍懲罰 (`0.025 × 次數`) |
+| **5. Mastery Bonus** | `0.05` | 同時達成「零違規 + ≥ 4 合法裝飾 + ≥ 4 錯開拍」的額外完美獎勵 |"""
+            ,
+            image_names=["counterpoint_staff_intro.png"],
+        )
+    )
+
+    # ------------------------------------------------------------------
+    # Theory Intro 0-B: SFT -> GRPO Pipeline & Rule-Based Verifier
+    # ------------------------------------------------------------------
+    cells.append(
+        md_cell(
+            """---
+## 0-B：整體訓練 Pipeline — 先 SFT 冷啟動，再用「人工規則」做 GRPO
+
+在進入實作前，先看懂完整的兩階段訓練架構：
+
+![SATB Composer 兩階段訓練架構：先 SFT 再 GRPO](attachment:satb_sft_grpo_pipeline.png)
+
+1. **為什麼要先做 SFT（Supervised Fine-Tuning）冷啟動？**
+   - 基礎模型 `Qwen2.5-1.5B-Instruct` 本身幾乎不懂 `<satb>` 格式（Base 評測格式正確率是 `0%`）。
+   - 若直接從 Base 跑 RL，模型隨便亂吐字都拿 `0` 分，GRPO 完全沒有正回饋可以學習。因此先用 600 首範本做 SFT，教會模型基本語法與合法和聲，建立起點 $\\pi_{\\mathrm{ref}}$。
+2. **為什麼 RL 環境是用「人工設計規則驗證器（Rule-Based Verifier）」，而不是 train 一個 Reward Model？**
+   - 傳統對話型 RLHF 因為「回答得好不好」很難寫成程式碼，才需要收集大量人類排序資料去訓練一個神經網路 **Reward Model (RM)**。
+   - 本題的四部和聲與對位規則（是否為和弦內音、有沒有平行五八度、經過音是否級進解決）都可以精確寫成確定性程式（`satb_v2_core.py`），**不會有神經網路 RM 的主觀偏差或訓練成本，這也是近年 RLVR（RL with Verifiable Rewards）的核心精神**！"""
+            ,
+            image_names=["satb_sft_grpo_pipeline.png"],
+        )
+    )
+
+    # ------------------------------------------------------------------
+    # Theory Intro 0-C: GRPO Architecture & Mathematical Formulation
+    # ------------------------------------------------------------------
+    cells.append(
+        md_cell(
+            """---
+## 0-C：GRPO 演算法架構與數學公式（Policy Gradient × PPO Clipping × KL Divergence）
+
+![GRPO 演算法架構圖（含 Rule-Based Verifier 改編）](attachment:grpo_architecture_clean.png)
+
+> 圖片架構參考並重繪自教學影片出處：<https://www.youtube.com/watch?v=HHmwrxxKnhY&t=1271s>（本實驗將圖中的 trained Reward Model 替換為「人工設計規則驗證器 Rule-Based Verifier」）。
+
+---
+
+### 1. Policy Gradient（策略梯度）為何能用不可微分的音樂規則更新 LLM？
+
+我們寫的對位規則驗證器包含大量的 `if / else` 判斷（例如是否平行五度），對模型權重 $\\theta$ 來說**完全不可微分**。
+**Policy Gradient** 的核心想法是：不對分數本身微分，而是**對模型生成這段音符的對數機率 $\\log \\pi_\\theta$ 微分**，再乘上表現好壞的權重（Advantage $A$）：
+
+$$\\nabla_\\theta \\mathcal{J}(\\theta) = \\mathbb{E}_{q \\sim P(Q),\\, o \\sim \\pi_\\theta(\\cdot|q)} \\left[ \\sum_{t=1}^{|o|} \\hat{A}_t \\, \\nabla_\\theta \\log \\pi_\\theta(o_t \\mid q, o_{<t}) \\right]$$
+
+- 當產出的伴奏 $o$ 分數比別人高（$\\hat{A}_t > 0$），梯度就**提高**這些音符 token 出現的機率；
+- 反之若犯了平行五度或非法反拍（$\\hat{A}_t < 0$），梯度就**壓低**這些音符 token 的機率。
+
+---
+
+### 2. Group Relative Advantage（組內相對優勢：省掉 Critic 網路！）
+
+傳統 PPO 需要額外訓練一個跟主模型一樣大的 **Value / Critic Model** 來估計基線（Baseline），在單張 Colab T4 GPU（16 GB VRAM）上極難塞下。
+**GRPO** 改為對同一個 Prompt $q$ 一次採樣一組 $G$ 個輸出 $\\{o_1, o_2, \\dots, o_G\\}$（本實驗設 $G=4$），直接用人工規則驗證器算出每個輸出的分數 $\\{r_1, r_2, \\dots, r_G\\}$，並在**同組內做標準化**當作優勢值：
+
+$$\\hat{A}_{i,t} = \\frac{r_i - \\operatorname{mean}(\\{r_1, \\dots, r_G\\})}{\\operatorname{std}(\\{r_1, \\dots, r_G\\}) + \\varepsilon}$$
+
+- **直覺**：同一個問題比同一組的平均值還高分，就是正向鼓勵（$+A_i$）；比組內平均差，就是負向修正（$-A_i$）。
+
+---
+
+### 3. GRPO 目標函數與 Loss 設計（PPO Clipped Loss + KL Divergence 約束）
+
+實際更新時，為了避免單步更新過猛或偏離原本學會的語言/樂譜語法，GRPO 結合了 **PPO 截斷代理目標（Clipped Surrogate Objective）** 與 **KL 散度懲罰（KL Divergence Penalty）**。最大化目標 $\\mathcal{J}_{\\text{GRPO}}(\\theta)$（等同於最小化 Loss $\\mathcal{L}_{\\text{GRPO}}(\\theta) = -\\mathcal{J}_{\\text{GRPO}}(\\theta)$）寫為：
+
+$$\\mathcal{J}_{\\text{GRPO}}(\\theta) = \\mathbb{E}_{q \\sim P(Q),\\, \\{o_i\\}_{i=1}^G \\sim \\pi_{\\theta_{\\text{old}}}} \\left[ \\frac{1}{G} \\sum_{i=1}^{G} \\frac{1}{|o_i|} \\sum_{t=1}^{|o_i|} \\left( \\min\\!\\Big( \\rho_{i,t}(\\theta)\\hat{A}_{i,t},\\; \\operatorname{clip}\\!\\big(\\rho_{i,t}(\\theta),\\, 1-\\epsilon,\\, 1+\\epsilon\\big)\\hat{A}_{i,t} \\Big) - \\beta\\, \\mathbb{D}_{\\text{KL}}\\!\\big(\\pi_\\theta \\parallel \\pi_{\\text{ref}}\\big) \\right) \\right]$$
+
+其中：
+1. **重要性採樣比率（Importance Ratio）**：比較新舊策略在每個 token 上的機率比值
+   $$\\rho_{i,t}(\\theta) = \\frac{\\pi_\\theta(o_{i,t} \\mid q, o_{i,<t})}{\\pi_{\\theta_{\\text{old}}}(o_{i,t} \\mid q, o_{i,<t})}$$
+2. **PPO Clipped Surrogate（防止步子扯太大）**：透過 $\\operatorname{clip}(\\rho_{i,t}, 1-\\epsilon, 1+\\epsilon)$ 把單次機率更新幅度限制在信賴區間 $[1-\\epsilon, 1+\\epsilon]$ 內，避免偶發的高分樣本把模型權重一次拉壞。
+3. **KL Divergence 約束（拴住模型不忘本，本實驗 $\\beta = 0.04$）**：以凍結的 SFT 模型當作參考分佈 $\\pi_{\\text{ref}}$，採用保證非負的無偏估計式：
+   $$\\mathbb{D}_{\\text{KL}}\\!\\big(\\pi_\\theta \\parallel \\pi_{\\text{ref}}\\big) = \\frac{\\pi_{\\text{ref}}(o_{i,t} \\mid q, o_{i,<t})}{\\pi_\\theta(o_{i,t} \\mid q, o_{i,<t})} - \\log \\frac{\\pi_{\\text{ref}}(o_{i,t} \\mid q, o_{i,<t})}{\\pi_\\theta(o_{i,t} \\mid q, o_{i,<t})} - 1 \\ge 0$$
+   - 它的物理意義是**拉住 $\\pi_\\theta$ 不要為了騙分數而完全跑離原本會寫合理樂譜的 $\\pi_{\\text{ref}}$**（這也是為何 Part 2 v2.1 雖有漏洞但還沒壞掉格式，以及為何修改 Reward 時權重與對稱性如此關鍵！）。"""
+            ,
+            image_names=["grpo_architecture_clean.png"],
         )
     )
 

@@ -138,7 +138,9 @@ RLHF_CH6_LAB_auto_midi_satb_composer/
 ├── scripts/
 │   ├── build_stage_examples.py  # 從實驗紀錄匯出 Part 1~4 A/B 比較音檔與清單
 │   ├── build_student_notebook.py# 產生學生版 Lab Notebook
+│   ├── generate_lab_figures.py  # 產生五線譜對位簡介、Pipeline 與 GRPO 架構圖
 │   └── upload_weights_hf.py     # 一鍵上傳 v2.0~v2.3 LoRA 權重至 Hugging Face Hub
+├── assets/                      # Lab 圖解 PNG（五線譜、SFT+GRPO Pipeline、GRPO 架構圖）
 ├── notebooks/
 │   ├── RLHF_CH6_LAB_SATB_Composer.ipynb  # 學生友善互動版 Lab (Track A 85+ / Track B 90+)
 │   └── qwen_satb_v2_colab_t4.ipynb       # 原始研究版 T4 實驗 Notebook

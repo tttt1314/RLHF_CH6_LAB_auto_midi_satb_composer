@@ -114,10 +114,21 @@ def test_stage_examples_and_notebook() -> None:
         assert (REPO_ROOT / e["gold_dp_abc"]).exists()
     assert manifest["v2.1"]["hacks_detected"]["total_hacks"] >= 1
 
+    for fname in ("counterpoint_staff_intro.png", "satb_sft_grpo_pipeline.png", "grpo_architecture_clean.png"):
+        img_p = REPO_ROOT / "assets" / fname
+        assert img_p.exists() and img_p.stat().st_size > 10_000, f"Missing or tiny asset: {img_p}"
+
     nb_path = REPO_ROOT / "notebooks" / "RLHF_CH6_LAB_SATB_Composer.ipynb"
     assert nb_path.exists(), f"Missing {nb_path}"
     nb = json.loads(nb_path.read_text(encoding="utf-8"))
     assert nb["nbformat"] == 4
+    all_md = "\n".join("".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "markdown")
+    assert "https://www.youtube.com/watch?v=HHmwrxxKnhY&t=1271s" in all_md
+    assert "\\mathcal{J}_{\\text{GRPO}}" in all_md
+    attached_names = set()
+    for c in nb["cells"]:
+        attached_names.update(c.get("attachments", {}).keys())
+    assert {"counterpoint_staff_intro.png", "satb_sft_grpo_pipeline.png", "grpo_architecture_clean.png"}.issubset(attached_names)
     code_cells = [c for c in nb["cells"] if c["cell_type"] == "code"]
     assert len(code_cells) >= 14
     for idx, cell in enumerate(code_cells):
@@ -128,7 +139,7 @@ def test_stage_examples_and_notebook() -> None:
             if not line.lstrip().startswith(("!", "%"))
         ]
         ast.parse("\n".join(clean_lines), filename=f"student_nb_cell_{idx}")
-    print(f"[PASS] test_stage_examples_and_notebook ({len(nb['cells'])} cells, {len(code_cells)} code cells AST OK)")
+    print(f"[PASS] test_stage_examples_and_notebook ({len(nb['cells'])} cells, {len(code_cells)} code cells AST OK, 3 assets attached)")
 
 
 if __name__ == "__main__":
