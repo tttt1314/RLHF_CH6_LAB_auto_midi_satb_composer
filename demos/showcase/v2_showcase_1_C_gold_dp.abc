@@ -1,0 +1,14 @@
+X:1
+T:Showcase 1 Gold DP
+M:4/4
+L:1/8
+K:C
+%%score (1 2) (3 4)
+V:1 clef=treble name="Soprano"
+"C"c d e2 "G/B"d2 g f | "Am"e d c A "F"c2 A B | "C/E"c d e2 "F"f2 c2 | "Dm"A2 "G7"G2 "C"G c G2 |
+V:2 clef=treble name="Alto"
+G2 G2 G2 G2 | E2 E2 A2 A2 | G2 G2 A2 A2 | F2 F2 E2 E2 |
+V:3 clef=bass name="Tenor"
+E2 C2 D2 D2 | C2 C2 C2 C2 | C2 C2 C2 A,2 | A,2 B,2 C2 C2 |
+V:4 clef=bass name="Bass"
+C2 C2 B,2 B,2 | A,2 A,2 F,2 F,2 | E,2 E,2 F,,2 F,,2 | D,2 G,,2 C,2 C,2 |

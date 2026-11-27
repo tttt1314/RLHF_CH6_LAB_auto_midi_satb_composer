@@ -1,0 +1,28 @@
+# Python / OS / IDE
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.DS_Store
+.ipynb_checkpoints/
+
+# Virtual environments
+venv/
+.venv/
+
+# Model weights, training checkpoints & temporary outputs
+checkpoints/
+sft_checkpoints/
+grpo_checkpoints/
+preview_demos/
+out/
+*.safetensors
+*.bin
+*.pt
+*.ckpt
+*.tmp
+
+# Rendered audio & SoundFonts (MIDI & ABC stay tracked)
+*.wav
+*.mp3
+*.sf2
