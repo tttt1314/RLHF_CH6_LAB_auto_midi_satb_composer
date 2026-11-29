@@ -119,18 +119,49 @@ def build_counterpoint_staff_figure() -> Path:
     ax.plot([5.1, 5.1], [0.0, 11.5], color="#94a3b8", lw=1.3, ls="--")
     ax.set_title("1. 聲部排列順序 (Voice Spacing & No Crossing)", fontsize=11.5, fontweight="bold", color="#1e293b", pad=8)
 
-    ax.text(2.9, 13.3, "[OK] B <= T <= A <= S (+0.04)", fontsize=10, fontweight="bold", color="#15803d", ha="center")
-    draw_note(ax, 2.7, "C5", "treble", "#15803d", "up", stem_len=1.8, label="S: C5", label_dx=1.05)
-    draw_note(ax, 2.7, "E4", "treble", "#15803d", "down", stem_len=1.8, label="A: E4", label_dx=1.05)
-    draw_note(ax, 2.7, "G3", "bass", "#15803d", "up", stem_len=1.8, label="T: G3", label_dx=1.05)
-    draw_note(ax, 2.7, "C3", "bass", "#15803d", "down", stem_len=1.8, label="B: C3", label_dx=1.05)
+    ax.text(2.8, 13.3, "[OK] Beat 1: B <= T <= A <= S (+0.04)", fontsize=9.8, fontweight="bold", color="#15803d", ha="center")
+    ax.text(3.05, -1.35, "Beat 1 (正常排列)", fontsize=8.4, color="#15803d", ha="center")
+    draw_note(ax, 3.05, "C5", "treble", "#15803d", "up", stem_len=1.8, label="S: C5", label_dx=-1.02)
+    ya1_p1 = draw_note(ax, 3.05, "E4", "treble", "#15803d", "down", stem_len=1.8, label="A: E4", label_dx=-1.02)
+    yt1_p1 = draw_note(ax, 3.05, "G3", "bass", "#15803d", "up", stem_len=1.8, label="T: G3", label_dx=-1.02)
+    draw_note(ax, 3.05, "C3", "bass", "#15803d", "down", stem_len=1.8, label="B: C3", label_dx=-1.02)
 
-    ax.text(7.5, 13.3, "[BAD] 聲部交叉 T > A (扣結構分)", fontsize=10, fontweight="bold", color="#b91c1c", ha="center")
-    draw_note(ax, 7.1, "C5", "treble", "#334155", "up", stem_len=1.8, label="S: C5", label_dx=1.15)
-    yt = draw_note(ax, 7.1, "F4", "treble", "#b91c1c", "up", stem_len=1.8, label="T: F4 (!)", label_dx=1.22, label_dy=0.22)
-    ya = draw_note(ax, 7.1, "C4", "treble", "#b91c1c", "down", stem_len=1.8, label="A: C4 (!)", label_dx=1.22, label_dy=-0.22)
-    draw_note(ax, 7.1, "C3", "bass", "#334155", "down", stem_len=1.8, label="B: C3", label_dx=1.15)
-    ax.annotate("", xy=(6.45, yt), xytext=(6.45, ya), arrowprops=dict(arrowstyle="<->", color="#dc2626", lw=1.8))
+    ax.text(7.5, 13.3, "[BAD] Beat 2: T 與 A 交叉 (T > A)", fontsize=9.8, fontweight="bold", color="#b91c1c", ha="center")
+    ax.text(7.05, -1.35, "Beat 2 (聲部交叉)", fontsize=8.4, color="#b91c1c", ha="center")
+    draw_note(ax, 7.05, "C5", "treble", "#334155", "up", stem_len=1.8, label="S: C5", label_dx=1.12)
+    yt2_p1 = draw_note(ax, 7.05, "F4", "treble", "#d97706", "up", stem_len=1.7, label="T: F4 (!)", label_dx=1.18, label_dy=0.22)
+    ya2_p1 = draw_note(ax, 7.05, "C4", "treble", "#dc2626", "down", stem_len=1.7, label="A: C4 (!)", label_dx=1.18, label_dy=-0.22)
+    draw_note(ax, 7.05, "C3", "bass", "#334155", "down", stem_len=1.8, label="B: C3", label_dx=1.12)
+
+    # Two left-to-right arrows clearly showing Alto descending and Tenor ascending & crossing
+    ax.add_patch(
+        FancyArrowPatch(
+            (3.38, ya1_p1),
+            (6.72, ya2_p1),
+            arrowstyle="->",
+            color="#dc2626",
+            lw=2.3,
+            mutation_scale=14,
+            zorder=5,
+        )
+    )
+    ax.add_patch(
+        FancyArrowPatch(
+            (3.38, yt1_p1),
+            (6.72, yt2_p1),
+            arrowstyle="->",
+            color="#d97706",
+            lw=2.3,
+            mutation_scale=14,
+            zorder=5,
+        )
+    )
+    ax.text(4.65, 7.45, "A 往下降", fontsize=8.3, fontweight="bold", color="#dc2626", ha="center",
+            bbox=dict(boxstyle="round,pad=0.12", fc="white", ec="none", alpha=0.88), zorder=6)
+    ax.text(4.55, 4.70, "T 往上升", fontsize=8.3, fontweight="bold", color="#d97706", ha="center",
+            bbox=dict(boxstyle="round,pad=0.12", fc="white", ec="none", alpha=0.88), zorder=6)
+    ax.text(5.82, 5.75, "交叉! (扣結構分)", fontsize=8.5, fontweight="bold", color="#b91c1c", ha="center",
+            bbox=dict(boxstyle="round,pad=0.14", fc="#fef2f2", ec="#dc2626", lw=0.8), zorder=7)
 
     ax = axes[0, 1]
     ax.set_facecolor("white")
