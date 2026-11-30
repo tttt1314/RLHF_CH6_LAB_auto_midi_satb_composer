@@ -186,18 +186,22 @@ $$J_{\\mathrm{GRPO}}(\\theta) = \\mathrm{E}_{q \\sim P(Q),\\, \\{o_i\\}_{i=1}^G 
 
     cells.append(
         code_cell(
-            """#@title Part 0-1：環境設定與套件安裝（Colab / 本機通用）
+            r"""#@title Part 0-1：環境設定與套件安裝（Colab / 本機通用）
+import importlib.util
 import os
+import platform
 import shutil
 import subprocess
 import sys
+import tempfile
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 #@markdown 若在 Google Colab 執行且環境尚未有程式碼，可填入課程 Git Repo URL 自動 clone（留空則使用目前資料夾）：
 GIT_REPO_URL = "https://github.com/tttt1314/RLHF_CH6_LAB_auto_midi_satb_composer.git"  #@param {type:"string"}
 #@markdown 勾選此項才會安裝 `unsloth / trl / datasets`（只有要跑訓練 `MODE="train"` 或 Track B 90+ 微調時才需要）：
 ENABLE_TRAINING_DEPS = False  #@param {type:"boolean"}
-#@markdown 在 Colab/Linux 安裝 FluidSynth + GM SoundFont 以便直接轉出 `.wav` 音檔：
+#@markdown 在 Colab/Linux 安裝 FluidSynth + GM SoundFont 以便直接轉出 `.wav`。若套件來源無法連線，仍可繼續執行並輸出 MIDI。
 INSTALL_FLUIDSYNTH = True  #@param {type:"boolean"}
 
 # 1. Locate repository root
@@ -219,37 +223,138 @@ if repo_root is None:
 os.chdir(repo_root)
 if str(repo_root) not in sys.path:
     sys.path.insert(0, str(repo_root))
-print(f"Repo root: {repo_root}")
+print(f"Repo root: {repo_root}", flush=True)
+in_colab = "google.colab" in sys.modules or "COLAB_RELEASE_TAG" in os.environ
 
-# 2. Install only missing Python packages cleanly (avoids Colab Restart Session prompts)
-import importlib.util
+def run_setup_command(label, command, timeout, env=None):
+    print(f"{label}（等待上限 {timeout} 秒）", flush=True)
+    try:
+        result = subprocess.run(
+            command, check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, timeout=timeout, env=env,
+        )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        output = error.stdout
+        if isinstance(output, bytes):
+            output = output.decode(errors="replace")
+        if output:
+            print(output.rstrip(), flush=True)
+        raise
+    if result.stdout:
+        print(result.stdout.rstrip(), flush=True)
 
+# 2. Install missing packages and repair the affected Colab PEFT / torchao combination.
 need = [
     pkg for mod, pkg in (
-        ("mido", "mido"),
         ("matplotlib", "matplotlib"),
         ("numpy", "numpy"),
         ("transformers", "transformers"),
-        ("peft", "peft"),
         ("accelerate", "accelerate"),
         ("huggingface_hub", "huggingface_hub"),
     )
     if importlib.util.find_spec(mod) is None
 ]
+peft_missing = importlib.util.find_spec("peft") is None
+peft_upgrade = False
+peft_requirement = "peft"
+if in_colab and sys.version_info >= (3, 11):
+    # PEFT 0.22 handles older optional torchao without breaking ordinary LoRA.
+    peft_requirement = "peft>=0.22.0"
+    if not peft_missing:
+        from packaging.version import Version
+
+        try:
+            peft_upgrade = (
+                Version("0.19.0") <= Version(version("peft")) < Version("0.22.0")
+                and Version(version("torchao")) < Version("0.16.0")
+            )
+        except PackageNotFoundError:
+            pass
+if peft_missing or peft_upgrade:
+    need.append(peft_requirement)
 if ENABLE_TRAINING_DEPS:
     for mod, pkg in (("unsloth", "unsloth"), ("trl", "trl"), ("datasets", "datasets")):
         if importlib.util.find_spec(mod) is None:
             need.append(pkg)
 if need:
-    print("Installing missing packages:", need)
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", *need])
+    run_setup_command(
+        f"Python 套件：安裝 {', '.join(need)}",
+        [sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
+         "--timeout", "20", "--retries", "1", *need],
+        timeout=600 if ENABLE_TRAINING_DEPS else 180,
+    )
+    print("Python 套件安裝完成。", flush=True)
+    if peft_upgrade and "peft" in sys.modules:
+        print("PEFT 已更新。請重新啟動 Colab 工作階段並重跑 Part 0，讓核心載入新版。", flush=True)
 else:
     print("All required Python packages already installed.")
 
-# 3. Optional FluidSynth on Linux / Colab for .mid -> .wav synthesis
-if INSTALL_FLUIDSYNTH and sys.platform.startswith("linux") and shutil.which("fluidsynth") is None:
-    subprocess.check_call(["apt-get", "-qq", "update"])
-    subprocess.check_call(["apt-get", "-qq", "install", "-y", "fluidsynth", "fluid-soundfont-gm"])
+# 3. Install the optional WAV tools with bounded, visible stages.
+def install_audio_packages(source, options=()):
+    apt = [
+        "apt-get", "-o", "Acquire::Retries=1", "-o", "Acquire::http::Timeout=15",
+        "-o", "Acquire::https::Timeout=15", *options,
+    ]
+    limit = shutil.which("timeout")
+    for label, args, seconds in (
+        ("更新套件索引", ["update"], 75),
+        ("安裝 FluidSynth 與 GM SoundFont",
+         ["install", "-y", "--no-install-recommends", "fluidsynth", "fluid-soundfont-gm"], 105),
+    ):
+        command = [*apt, *args]
+        if limit:
+            command = [limit, "-k", "5s", f"{seconds}s", *command]
+        run_setup_command(
+            f"WAV 工具：{label}（{source}）", command,
+            timeout=seconds + 8 if limit else seconds,
+            env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"},
+        )
+
+def install_fluidsynth():
+    keyring = Path("/usr/share/keyrings/ubuntu-archive-keyring.gpg")
+    if in_colab and platform.machine() == "x86_64" and keyring.is_file():
+        release = platform.freedesktop_os_release()
+        if release.get("ID") == "ubuntu" and release.get("VERSION_CODENAME") == "noble":
+            # Use a signed HTTPS mirror with temporary apt sources and lists.
+            try:
+                with tempfile.TemporaryDirectory(prefix="satb-apt-") as directory:
+                    apt_dir = Path(directory)
+                    apt_dir.chmod(0o755)  # apt's unprivileged downloader must traverse it.
+                    sources = apt_dir / "ubuntu.list"
+                    sources.write_text(
+                        "".join(
+                            f"deb [signed-by={keyring}] https://mirrors.edge.kernel.org/ubuntu/ {suite} main universe\n"
+                            for suite in ("noble", "noble-updates", "noble-security")
+                        ),
+                        encoding="utf-8",
+                    )
+                    lists = apt_dir / "lists"
+                    lists.mkdir()
+                    install_audio_packages(
+                        "Ubuntu HTTPS 鏡像",
+                        ("-o", f"Dir::Etc::sourcelist={sources}", "-o", "Dir::Etc::sourceparts=-",
+                         "-o", f"Dir::State::lists={lists}", "-o", "Acquire::Languages=none",
+                         "-o", "Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false",
+                         "-o", "APT::Update::Error-Mode=any"),
+                    )
+                return
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f"Ubuntu HTTPS 鏡像安裝未完成，改用系統套件來源：{error}", flush=True)
+    install_audio_packages("系統套件來源")
+
+if INSTALL_FLUIDSYNTH and sys.platform.startswith("linux"):
+    from lab_utils import find_soundfont
+
+    if not (shutil.which("fluidsynth") and find_soundfont()):
+        if shutil.which("apt-get") and os.geteuid() == 0:
+            try:
+                install_fluidsynth()
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f"WAV 工具安裝未完成：{error}", flush=True)
+    if shutil.which("fluidsynth") and (soundfont := find_soundfont()):
+        print(f"WAV 工具就緒：{soundfont}", flush=True)
+    else:
+        print("WAV 試聽需要 FluidSynth 和 GM SoundFont。其餘步驟可繼續，並可輸出 MIDI。", flush=True)
 
 import torch
 print("PyTorch:", torch.__version__, "| CUDA available:", torch.cuda.is_available())
