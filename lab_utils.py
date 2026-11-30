@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 import time
 import zipfile
 from pathlib import Path
@@ -414,6 +415,7 @@ def generate_and_export(
     render_wav: bool = True,
     config: dict | None = None,
     custom_bonus_fn: Callable[[dict, list[str], list[str], list[str]], float] | None = None,
+    show_progress: bool = False,
 ) -> dict:
     """Generate accompaniment with Gold DP or a LoRA model, evaluate, and export MIDI/ABC/WAV."""
     chord_list = parse_token_list(chords)
@@ -439,6 +441,8 @@ def generate_and_export(
     else:
         import torch
 
+        if show_progress and model_bundle is None:
+            print(f"[{version}] 準備推論模型…", flush=True)
         bundle = model_bundle or load_satb_model(
             version=version, source=source, hf_repo_id=hf_repo_id, gdrive_urls=gdrive_urls
         )
@@ -449,7 +453,8 @@ def generate_and_export(
 
         candidates = []
         # 1 greedy + `best_of` sampled candidates
-        for idx in range(max(1, 1 + int(best_of))):
+        candidate_count = max(1, 1 + int(best_of))
+        for idx in range(candidate_count):
             do_sample = idx > 0
             if do_sample:
                 torch.manual_seed(100 + idx)
@@ -461,9 +466,17 @@ def generate_and_export(
             }
             if do_sample:
                 gen_kwargs.update({"temperature": 0.75, "top_p": 0.9})
+            if show_progress:
+                mode = "sampling" if do_sample else "greedy"
+                label = f"[{version}] 候選 {idx + 1}/{candidate_count} ({mode})"
+                print(f"{label} 開始生成…", flush=True)
+                started = time.perf_counter()
             with torch.no_grad():
                 out_ids = model.generate(**inputs, **gen_kwargs)
-            cand_raw = tokenizer.decode(out_ids[0][inputs["input_ids"].shape[1] :], skip_special_tokens=True)
+            new_ids = out_ids[0][inputs["input_ids"].shape[1] :]
+            if show_progress:
+                print(f"{label} 完成，{len(new_ids)} tokens，{time.perf_counter() - started:.1f} 秒", flush=True)
+            cand_raw = tokenizer.decode(new_ids, skip_special_tokens=True)
             cand_ev = rv.evaluate_with_config(
                 cand_raw, key, chord_list, sop_list, config=config, custom_bonus_fn=custom_bonus_fn
             )
@@ -765,22 +778,28 @@ def plot_reward_curve(log_history: list[dict], title: str = "GRPO Reward Curve")
 
 
 def package_submission(
-    file_paths: list[str | Path],
+    file_paths: list[str | Path | None],
     zip_path: str | Path,
     auto_download_colab: bool = True,
+    *,
+    require_all: bool = False,
 ) -> Path:
-    """Bundle existing submission artifacts into a single zip file (with Colab auto-download)."""
+    """Publish a ZIP after writing it. Optionally require every artifact to be nonempty."""
     zp = Path(zip_path)
     zp.parent.mkdir(parents=True, exist_ok=True)
     added: list[str] = []
-    with zipfile.ZipFile(zp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for p in file_paths:
-            if not p:
-                continue
-            fp = Path(p)
-            if fp.exists() and fp.is_file():
+    with tempfile.TemporaryDirectory(dir=zp.parent) as staging:
+        staged_zip = Path(staging) / zp.name
+        with zipfile.ZipFile(staged_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for path in file_paths:
+                fp = Path(path) if path else None
+                if fp is None or not fp.is_file() or (require_all and fp.stat().st_size == 0):
+                    if require_all:
+                        raise FileNotFoundError(f"打包時找不到完整的檔案：{path}")
+                    continue
                 zf.write(fp, arcname=fp.name)
                 added.append(fp.name)
+        staged_zip.replace(zp)
     print(f"[打包完成] {zp}（共納入 {len(added)} 個檔案：{', '.join(added)}）")
     if auto_download_colab:
         try:

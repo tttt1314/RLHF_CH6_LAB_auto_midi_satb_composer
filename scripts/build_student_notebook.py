@@ -365,18 +365,42 @@ if torch.cuda.is_available():
 
     cells.append(
         code_cell(
-            """#@title Part 0-2：全域設定（預訓權重來源）
+            """#@title Part 0-2：全域設定（預訓權重與推論模式）
+from importlib import reload
+from inspect import signature
 from pathlib import Path
 import satb_v2_core as v2
 import reward_versions as rv
 import lab_utils as lu
 
+# A GitHub notebook can be reopened while Colab still holds a previous checkout.
+if "show_progress" not in signature(lu.generate_and_export).parameters:
+    lu = reload(lu)
+    lab_dir = Path(lu.__file__).resolve().parent
+    if (
+        "show_progress" not in signature(lu.generate_and_export).parameters
+        and globals().get("in_colab")
+        and lab_dir == Path("/content/RLHF_CH6_LAB_auto_midi_satb_composer")
+        and (lab_dir / ".git").exists()
+    ):
+        run_setup_command(
+            "Colab 專案程式碼：同步新版",
+            ["git", "-C", str(lab_dir), "pull", "--ff-only", "origin", "main"],
+            timeout=45,
+        )
+        lu = reload(lu)
+    if "show_progress" not in signature(lu.generate_and_export).parameters:
+        raise RuntimeError("請先將專案程式碼更新到新版，再執行 Part 0-2。")
+
 #@markdown 權重來源：`"auto"` 會優先讀本機 `checkpoints/`，找不到則從 `HF_REPO_ID` 下載：
 WEIGHTS_SOURCE = "auto"  #@param ["auto", "local", "hf"]
 #@markdown 若本機沒有 `checkpoints/`，請填入助教/課程提供的 Hugging Face Repo ID（預設已填入本課程公開權重）：
 HF_REPO_ID = "tony1123/satb-grpo-v2-lab"  #@param {type:"string"}
-#@markdown 推論時每次抽樣幾組候選挑最高分（`0` = 純 Greedy；`2` = Greedy + 2 次取樣擇優，推薦）：
+#@markdown CPU 快速模式只生成 1 組 greedy 候選，生成結果和分數可能與標準模式不同。
+GREEDY_FAST_MODE = False  #@param {type:"boolean"}
+#@markdown 標準模式在 1 組 greedy 之外再生成幾組 sampling 候選，預設 `2`。
 DEFAULT_BEST_OF = 2  #@param {type:"integer"}
+INFERENCE_BEST_OF = 0 if GREEDY_FAST_MODE else DEFAULT_BEST_OF
 
 def run_or_train_stage(version: str, mode: str, full_train: bool, preset_name: str):
     \"\"\"Helper used in Part 1 ~ Part 4 to switch smoothly between pretrained playback and live training.\"\"\"
@@ -404,7 +428,8 @@ def run_or_train_stage(version: str, mode: str, full_train: bool, preset_name: s
         source=src_mode,
         hf_repo_id=HF_REPO_ID,
         bpm=preset["bpm"],
-        best_of=DEFAULT_BEST_OF,
+        best_of=INFERENCE_BEST_OF,
+        show_progress=True,
         out_dir=f"lab_outputs/{version.replace('.', '')}",
         prefix=f"interactive_{version.replace('.', '')}_{preset_name}",
         config=cfg,
@@ -670,8 +695,17 @@ assert INPUT_OK, "請根據上方提示修改和弦或 Soprano 後再執行下�
 #@markdown 填入想比較的版本（逗號分隔），可用選項：`gold_dp, v2.0, v2.1, v2.2, v2.3`
 VERSIONS_TO_RUN = "gold_dp, v2.3"  #@param {type:"string"}
 
-versions_list = [x.strip() for x in VERSIONS_TO_RUN.split(",") if x.strip()]
+TRACK_A_RUN = None
 TRACK_A_RESULTS = {}
+allowed_versions = ("gold_dp", *lu.VERSION_LOCAL_DIRS)
+versions_list = list(dict.fromkeys(x.strip() for x in VERSIONS_TO_RUN.split(",") if x.strip()))
+if not versions_list:
+    raise ValueError("請在 VERSIONS_TO_RUN 至少填一個版本，例如 gold_dp, v2.3。")
+invalid_versions = [version for version in versions_list if version not in allowed_versions]
+if invalid_versions:
+    raise ValueError(
+        f"不支援的版本：{', '.join(invalid_versions)}。可用版本：{', '.join(allowed_versions)}。"
+    )
 
 print(f"{'Version':<10} | {'Total':>6} | {'Harm':>6} | {'Struct':>6} | {'Var':>6} | {'Comp':>5} | {'PViol':>5} | {'Orn':>3} | {'Stag':>4}")
 print("-" * 78)
@@ -685,7 +719,8 @@ for ver in versions_list:
         source=WEIGHTS_SOURCE,
         hf_repo_id=HF_REPO_ID,
         bpm=MY_BPM,
-        best_of=DEFAULT_BEST_OF,
+        best_of=INFERENCE_BEST_OF,
+        show_progress=True,
         out_dir="lab_outputs/track_a",
         prefix=f"my_{ver.replace('.', '')}_{MY_KEY}",
     )
@@ -701,11 +736,18 @@ for ver in versions_list:
 for ver, res in TRACK_A_RESULTS.items():
     print(f"\\n=== {ver} 生成的 <satb> ===")
     print(res["raw"])
-    lu.display_audio_player(
+    audio_ready = lu.display_audio_player(
         wav_path=res["wav_path"],
         mid_path=res["mid_path"],
         title=f"你的旋律 + {ver} 伴奏（Total={res['eval']['total_score']:.3f}）",
-    )"""
+    )
+    if audio_ready and res["wav_path"] is None and res["mid_path"]:
+        res["wav_path"] = str(Path(res["mid_path"]).with_suffix(".wav"))
+
+TRACK_A_RUN = {
+    "inputs": (MY_KEY, MY_BPM, tuple(MY_CHORDS), tuple(MY_SOPRANO)),
+    "versions": tuple(versions_list),
+}"""
         )
     )
 
@@ -713,6 +755,27 @@ for ver, res in TRACK_A_RESULTS.items():
         code_cell(
             """#@title Part 5-4：打包 Track A 繳交檔案 (`trackA_submission.zip`)
 import json
+
+if globals().get("TRACK_A_RUN") is None:
+    raise RuntimeError("請先完成 Part 5-3 生成，再打包 Track A。")
+current_inputs = (MY_KEY, MY_BPM, tuple(MY_CHORDS), tuple(MY_SOPRANO))
+if current_inputs != TRACK_A_RUN["inputs"]:
+    raise RuntimeError("旋律或和弦設定已變更。請重跑 Part 5-3，再打包 Track A。")
+
+artifacts = []
+missing = []
+for version in TRACK_A_RUN["versions"]:
+    result = TRACK_A_RESULTS.get(version, {})
+    for field, label in (("wav_path", "WAV"), ("mid_path", "MIDI"), ("abc_path", "ABC")):
+        path = Path(result[field]) if result.get(field) else None
+        if path is None or not path.is_file() or path.stat().st_size == 0:
+            missing.append(f"{version} 的 {label}")
+        else:
+            artifacts.append(path)
+if missing:
+    raise FileNotFoundError(
+        "Track A 未打包。請確認 Part 5-3 產出以下檔案：\\n- " + "\\n- ".join(missing)
+    )
 
 track_a_summary_path = Path("lab_outputs/track_a/trackA_summary.json")
 track_a_summary_path.write_text(
@@ -723,8 +786,8 @@ track_a_summary_path.write_text(
             "chords": MY_CHORDS,
             "soprano": MY_SOPRANO,
             "results": {
-                k: {"eval": v["eval"], "raw": v["raw"], "hacks": v["hacks"]}
-                for k, v in TRACK_A_RESULTS.items()
+                version: {field: TRACK_A_RESULTS[version][field] for field in ("eval", "raw", "hacks")}
+                for version in TRACK_A_RUN["versions"]
             },
         },
         indent=2,
@@ -733,13 +796,9 @@ track_a_summary_path.write_text(
     encoding="utf-8",
 )
 
-to_pack = [track_a_summary_path]
-for res in TRACK_A_RESULTS.values():
-    for key_p in ("wav_path", "mid_path", "abc_path"):
-        if res.get(key_p):
-            to_pack.append(res[key_p])
-
-lu.package_submission(to_pack, "lab_outputs/trackA_submission.zip")"""
+lu.package_submission(
+    [track_a_summary_path, *artifacts], "lab_outputs/trackA_submission.zip", require_all=True
+)"""
         )
     )
 
@@ -846,7 +905,7 @@ else:
     cells.append(
         code_cell(
             """#@title Part 6-4：微調前後 A/B 實戰對比（Before v2.3 vs After Custom GRPO）+ 打包 Track B
-if CUSTOM_TRAIN_OUT is None:
+if globals().get("CUSTOM_TRAIN_OUT") is None:
     print("尚未執行 Part 6-3 微調，請先將 RUN_CUSTOM_FINETUNE 設為 True 並跑完訓練。")
 else:
     before_res = lu.generate_and_export(
@@ -857,7 +916,8 @@ else:
         source=WEIGHTS_SOURCE,
         hf_repo_id=HF_REPO_ID,
         bpm=MY_BPM,
-        best_of=DEFAULT_BEST_OF,
+        best_of=INFERENCE_BEST_OF,
+        show_progress=True,
         out_dir="lab_outputs/track_b",
         prefix=f"before_v23_{MY_KEY}",
         config=CUSTOM_REWARD_CONFIG,
@@ -870,7 +930,8 @@ else:
         version=CUSTOM_TRAIN_OUT["lora_dir"],
         source="local",
         bpm=MY_BPM,
-        best_of=DEFAULT_BEST_OF,
+        best_of=INFERENCE_BEST_OF,
+        show_progress=True,
         out_dir="lab_outputs/track_b",
         prefix=f"after_custom_{MY_KEY}",
         config=CUSTOM_REWARD_CONFIG,

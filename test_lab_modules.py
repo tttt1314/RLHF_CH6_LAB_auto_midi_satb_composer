@@ -5,9 +5,12 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
+from unittest import TestCase
 
 REPO_ROOT = Path(__file__).resolve().parent
 if str(REPO_ROOT) not in sys.path:
@@ -153,8 +156,71 @@ def test_stage_examples_and_notebook() -> None:
     print(f"[PASS] test_stage_examples_and_notebook ({len(nb['cells'])} cells, {len(code_cells)} code cells AST OK, 5 raw HTTPS PNGs verified)")
 
 
+def test_notebook_track_a_submission_guards() -> None:
+    notebook_path = REPO_ROOT / "notebooks" / "RLHF_CH6_LAB_SATB_Composer.ipynb"
+    cells = json.loads(notebook_path.read_text(encoding="utf-8"))["cells"]
+    sources = {
+        cell["source"][0].split("：", 1)[0].removeprefix("#@title Part "): "".join(cell["source"])
+        for cell in cells if cell["cell_type"] == "code"
+    }
+    generate, package, compare = (sources[part] for part in ("5-3", "5-4", "6-4"))
+    check = TestCase()
+    inputs = ("C", 96, ("C",) * 16, ("C5",) * 16)
+    scope = dict(lu=lu, Path=Path, MY_KEY=inputs[0], MY_BPM=inputs[1],
+                 MY_CHORDS=inputs[2], MY_SOPRANO=inputs[3])
+    exec(compare, {})
+    with check.assertRaisesRegex(RuntimeError, "先完成 Part 5-3"):
+        exec(package, scope)
+    for selection in (" , ", "v9"):
+        scope["TRACK_A_RUN"] = {"inputs": inputs, "versions": ("gold_dp",)}
+        with check.assertRaises(ValueError):
+            exec(generate.replace('"gold_dp, v2.3"', json.dumps(selection), 1), scope)
+        assert scope["TRACK_A_RUN"] is None and not scope["TRACK_A_RESULTS"]
+
+    cwd = Path.cwd()
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            os.chdir(tmp)
+            out = Path("lab_outputs/track_a")
+            out.mkdir(parents=True)
+            files = {}
+            for key, extension in (("mid_path", "mid"), ("abc_path", "abc"), ("wav_path", "wav")):
+                path = out / f"my_gold_dp_C.{extension}"
+                path.write_bytes(b"test artifact")
+                files[key] = str(path)
+            scope["TRACK_A_RUN"] = {"inputs": inputs, "versions": ("gold_dp", "v2.3")}
+            scope["TRACK_A_RESULTS"] = {
+                "gold_dp": {**files, "eval": {}, "raw": "", "hacks": {}},
+            }
+            with check.assertRaisesRegex(FileNotFoundError, "v2.3 的 WAV"):
+                exec(package, scope)
+            zip_path = Path("lab_outputs/trackA_submission.zip")
+            assert not zip_path.exists()
+
+            scope["TRACK_A_RUN"] = {"inputs": inputs, "versions": ("gold_dp",)}
+            exec(package, scope)
+            with zipfile.ZipFile(zip_path) as archive:
+                assert archive.testzip() is None
+                assert set(archive.namelist()) == {"trackA_summary.json"} | {Path(p).name for p in files.values()}
+            previous_archive = zip_path.read_bytes()
+            with check.assertRaises(FileNotFoundError):
+                lu.package_submission([files["mid_path"], out / "missing.wav"], zip_path, require_all=True)
+            assert zip_path.read_bytes() == previous_archive
+
+            Path(files["wav_path"]).write_bytes(b"")
+            with check.assertRaisesRegex(FileNotFoundError, "gold_dp 的 WAV"):
+                exec(package, scope)
+            scope["MY_BPM"] = 100
+            with check.assertRaisesRegex(RuntimeError, "設定已變更"):
+                exec(package, scope)
+        finally:
+            os.chdir(cwd)
+    print("[PASS] test_notebook_track_a_submission_guards")
+
+
 if __name__ == "__main__":
     test_reward_versions_parity_and_stages()
     test_lab_utils_and_presets()
     test_stage_examples_and_notebook()
+    test_notebook_track_a_submission_guards()
     print("\nALL LAB MODULE & NOTEBOOK TESTS PASSED!")
