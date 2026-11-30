@@ -8,14 +8,24 @@ from pathlib import Path
 import matplotlib
 
 matplotlib.use("Agg")
+import matplotlib.font_manager as fm
 import matplotlib.pyplot as plt
 from matplotlib.patches import Arc, Ellipse, FancyArrowPatch, FancyBboxPatch
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ASSETS_DIR = REPO_ROOT / "assets"
 
-plt.rcParams["font.sans-serif"] = ["Heiti TC", "Arial Unicode MS", "PingFang TC", "Noto Sans CJK TC", "DejaVu Sans"]
+# Remove thin Light Heiti font and prefer STHeiti Medium / Arial Unicode MS so text is never hairline thin.
+_MEDIUM_FONT = Path("/System/Library/Fonts/STHeiti Medium.ttc")
+if _MEDIUM_FONT.exists():
+    fm.fontManager.ttflist = [
+        f for f in fm.fontManager.ttflist if "STHeiti Light" not in f.fname
+    ]
+    fm.fontManager.addfont(str(_MEDIUM_FONT))
+
+plt.rcParams["font.sans-serif"] = ["Heiti TC", "Arial Unicode MS", "DejaVu Sans"]
 plt.rcParams["axes.unicode_minus"] = False
+plt.rcParams["mathtext.default"] = "regular"
 
 DIATONIC_IDX = {"C": 0, "D": 1, "E": 2, "F": 3, "G": 4, "A": 5, "B": 6}
 
@@ -252,8 +262,9 @@ def _draw_box(
     fc: str = "#eff6ff",
     ec: str = "#2563eb",
     title_color: str = "#0f172a",
-    fontsize: float = 10.5,
-    lw: float = 1.8,
+    fontsize: float = 11.5,
+    sub_fontsize: float | None = None,
+    lw: float = 2.0,
 ):
     box = FancyBboxPatch(
         (x, y),
@@ -266,108 +277,112 @@ def _draw_box(
         zorder=3,
     )
     ax.add_patch(box)
+    s_fs = sub_fontsize if sub_fontsize is not None else max(9.5, fontsize - 1.8)
     if subtitle:
-        ax.text(x + w / 2, y + h * 0.67, title, fontsize=fontsize, fontweight="bold", color=title_color, ha="center", va="center", zorder=4)
-        ax.text(x + w / 2, y + h * 0.30, subtitle, fontsize=fontsize - 1.7, color="#334155", ha="center", va="center", zorder=4)
+        ax.text(x + w / 2, y + h * 0.68, title, fontsize=fontsize, fontweight="bold", color=title_color, ha="center", va="center", zorder=4)
+        ax.text(x + w / 2, y + h * 0.29, subtitle, fontsize=s_fs, fontweight="medium", color="#1e293b", ha="center", va="center", zorder=4)
     else:
         ax.text(x + w / 2, y + h / 2, title, fontsize=fontsize, fontweight="bold", color=title_color, ha="center", va="center", zorder=4)
 
 
 def build_sft_grpo_pipeline_figure() -> Path:
-    fig, ax = plt.subplots(figsize=(14.2, 6.9), dpi=180)
+    fig, ax = plt.subplots(figsize=(11.2, 7.6), dpi=180)
     fig.patch.set_facecolor("#ffffff")
     ax.set_facecolor("#ffffff")
 
     ax.text(
         7.0,
-        7.85,
-        "SATB Composer 兩階段訓練架構：先 SFT 冷啟動，再以「人工規則驗證器」進行 GRPO",
-        fontsize=14.5,
+        8.32,
+        "SATB 兩階段訓練：先 SFT 冷啟動，再用人工規則 GRPO",
+        fontsize=18.0,
         fontweight="bold",
         color="#0f172a",
         ha="center",
     )
 
-    stage1_bg = FancyBboxPatch((0.35, 2.75), 5.3, 4.45, boxstyle="round,pad=0.10,rounding_size=0.22", fc="#f8fafc", ec="#94a3b8", lw=1.4, ls="--")
-    stage2_bg = FancyBboxPatch((6.15, 2.55), 7.5, 4.65, boxstyle="round,pad=0.10,rounding_size=0.22", fc="#f0fdf4", ec="#16a34a", lw=1.6)
+    stage1_bg = FancyBboxPatch((0.20, 2.85), 5.35, 4.90, boxstyle="round,pad=0.10,rounding_size=0.22", fc="#f8fafc", ec="#64748b", lw=1.6, ls="--")
+    stage2_bg = FancyBboxPatch((5.90, 2.65), 7.90, 5.10, boxstyle="round,pad=0.10,rounding_size=0.22", fc="#f0fdf4", ec="#16a34a", lw=1.8)
     ax.add_patch(stage1_bg)
     ax.add_patch(stage2_bg)
 
-    ax.text(3.0, 6.95, "Stage 1：SFT Supervised Fine-Tuning（冷啟動）", fontsize=11.0, fontweight="bold", color="#334155", ha="center")
-    ax.text(9.9, 6.95, "Stage 2：GRPO Reinforcement Learning（RLVR 規則對齊）", fontsize=11.0, fontweight="bold", color="#15803d", ha="center")
+    ax.text(2.88, 7.42, "Stage 1：SFT 冷啟動", fontsize=15.5, fontweight="bold", color="#1e293b", ha="center")
+    ax.text(9.85, 7.42, "Stage 2：GRPO 規則對齊", fontsize=15.5, fontweight="bold", color="#15803d", ha="center")
 
-    _draw_box(ax, 0.65, 4.95, 2.0, 1.15, "Base LLM", "Qwen2.5-1.5B-Instruct\n(4-bit LoRA r=32)", fc="#fefce8", ec="#ca8a04", fontsize=10)
-    _draw_box(ax, 0.65, 3.25, 2.0, 1.15, "Gold + 裝飾範本", "600 首 DP + 90% 可學習\nPassing / Tie 語法", fc="#eff6ff", ec="#3b82f6", fontsize=9.8)
-    _draw_box(ax, 3.35, 4.05, 2.0, 1.25, r"SFT 模型 $\pi_{\mathrm{ref}}$", "學會 <satb> 16拍格式\n與基本調性和聲", fc="#e0f2fe", ec="#0284c7", fontsize=10)
+    _draw_box(ax, 0.38, 5.15, 2.25, 1.45, "Base LLM", "Qwen2.5-1.5B\nLoRA r=32", fc="#fefce8", ec="#ca8a04", fontsize=15.5, sub_fontsize=13.2)
+    _draw_box(ax, 0.38, 3.20, 2.25, 1.45, "裝飾範本資料", "600首 + 90%\nPassing / Tie", fc="#eff6ff", ec="#3b82f6", fontsize=15.0, sub_fontsize=13.0)
+    _draw_box(ax, 3.18, 4.12, 2.22, 1.55, r"SFT 模型 $\pi_{\mathrm{ref}}$", "學會 <satb>\n基本和聲格式", fc="#e0f2fe", ec="#0284c7", fontsize=15.2, sub_fontsize=13.0)
 
-    ax.add_patch(FancyArrowPatch((2.78, 5.50), (3.25, 4.88), arrowstyle="->", color="#475569", lw=1.8, mutation_scale=13))
-    ax.add_patch(FancyArrowPatch((2.78, 3.85), (3.25, 4.45), arrowstyle="->", color="#475569", lw=1.8, mutation_scale=13))
-    ax.add_patch(FancyArrowPatch((5.48, 4.68), (6.35, 4.68), arrowstyle="->", color="#0f172a", lw=2.4, mutation_scale=15))
+    ax.add_patch(FancyArrowPatch((2.75, 5.75), (3.10, 5.05), arrowstyle="->", color="#334155", lw=2.2, mutation_scale=15))
+    ax.add_patch(FancyArrowPatch((2.75, 3.90), (3.10, 4.55), arrowstyle="->", color="#334155", lw=2.2, mutation_scale=15))
+    ax.add_patch(FancyArrowPatch((5.52, 4.88), (6.05, 4.88), arrowstyle="->", color="#0f172a", lw=2.8, mutation_scale=17))
 
-    _draw_box(ax, 6.45, 4.10, 1.85, 1.1, r"Policy $\pi_\theta$", "對每首旋律一次採樣\nG=4 組伴奏候選 $o_i$", fc="#fef3c7", ec="#d97706", fontsize=9.8)
+    _draw_box(ax, 6.12, 4.12, 2.02, 1.45, r"Policy $\pi_\theta$", "每首採樣\nG=4 組伴奏", fc="#fef3c7", ec="#d97706", fontsize=15.5, sub_fontsize=13.2)
     _draw_box(
         ax,
-        8.75,
-        4.48,
-        2.5,
-        1.22,
-        "人工設計規則驗證器",
-        "Rule-Based Verifier (非 Reward Model!)\nFormat + Harmony + 對位 + 音樂性",
+        8.55,
+        4.65,
+        2.78,
+        1.52,
+        "人工規則驗證器",
+        "Rule-Based (非RM)\n和聲 + 對位 + 裝飾",
         fc="#fee2e2",
         ec="#dc2626",
         title_color="#991b1b",
-        fontsize=9.6,
-        lw=2.0,
+        fontsize=15.2,
+        sub_fontsize=13.0,
+        lw=2.3,
     )
-    _draw_box(ax, 8.75, 2.85, 2.5, 1.08, r"Reference 模型 $\pi_{\mathrm{ref}}$", r"凍結之 SFT 權重" + "\n" + r"計算 KL($\pi_\theta || \pi_{\mathrm{ref}}$) 防崩壞", fc="#e0f2fe", ec="#0284c7", fontsize=9.5)
-    _draw_box(ax, 11.65, 4.10, 1.75, 1.1, "組內相對優勢", r"$A_i = (r_i - \mu) / \sigma$" + "\n更新 LoRA 參數", fc="#dcfce7", ec="#16a34a", fontsize=9.5)
+    _draw_box(ax, 8.55, 2.85, 2.78, 1.42, r"Ref 模型 $\pi_{\mathrm{ref}}$", r"凍結 SFT 權重" + "\n" + r"KL($\pi_\theta || \pi_{\mathrm{ref}}$)", fc="#e0f2fe", ec="#0284c7", fontsize=15.0, sub_fontsize=13.0)
+    _draw_box(ax, 11.75, 4.12, 1.90, 1.45, "組內優勢", r"$(r_i - \mu)/\sigma$" + "\n更新 LoRA", fc="#dcfce7", ec="#16a34a", fontsize=15.0, sub_fontsize=13.0)
 
-    ax.add_patch(FancyArrowPatch((8.40, 4.82), (8.66, 5.05), arrowstyle="->", color="#334155", lw=1.7, mutation_scale=12))
-    ax.add_patch(FancyArrowPatch((8.40, 4.42), (8.66, 3.55), arrowstyle="->", color="#0284c7", lw=1.7, mutation_scale=12))
-    ax.add_patch(FancyArrowPatch((11.35, 5.02), (11.58, 4.78), arrowstyle="->", color="#15803d", lw=1.7, mutation_scale=12))
-    ax.add_patch(FancyArrowPatch((11.35, 3.45), (11.58, 4.42), arrowstyle="->", color="#0284c7", lw=1.7, mutation_scale=12))
+    ax.add_patch(FancyArrowPatch((8.25, 5.02), (8.46, 5.32), arrowstyle="->", color="#1e293b", lw=2.1, mutation_scale=14))
+    ax.add_patch(FancyArrowPatch((8.25, 4.55), (8.46, 3.65), arrowstyle="->", color="#0284c7", lw=2.1, mutation_scale=14))
+    ax.add_patch(FancyArrowPatch((11.43, 5.32), (11.66, 5.02), arrowstyle="->", color="#15803d", lw=2.1, mutation_scale=14))
+    ax.add_patch(FancyArrowPatch((11.43, 3.62), (11.66, 4.55), arrowstyle="->", color="#0284c7", lw=2.1, mutation_scale=14))
 
     ax.add_patch(
         FancyArrowPatch(
-            (12.52, 5.32),
-            (7.38, 5.32),
-            connectionstyle="arc3,rad=0.33",
+            (12.70, 5.68),
+            (7.12, 5.68),
+            connectionstyle="arc3,rad=0.29",
             arrowstyle="->",
             color="#15803d",
-            lw=2.1,
-            mutation_scale=14,
+            lw=2.5,
+            mutation_scale=16,
             zorder=5,
         )
     )
     ax.text(
-        9.95,
-        6.50,
-        r"Policy Gradient + PPO Clipping + KL Penalty 更新 $\pi_\theta$",
-        fontsize=9.4,
+        9.90,
+        6.92,
+        r"Policy Gradient + PPO Clip + KL 更新 $\pi_\theta$",
+        fontsize=13.8,
         fontweight="bold",
-        color="#15803d",
+        color="#14532d",
         ha="center",
         zorder=6,
     )
 
     _draw_box(
         ax,
-        0.35,
-        0.30,
-        13.3,
-        1.85,
-        "為什麼這裡不訓練一個神經網路 Reward Model（RM），而用「人工規則驗證器」？",
-        "1. 傳統 RLHF（聊天機器人）因為「好不好聊」難以寫成公式，才需要收集人類偏好去 train Reward Model。\n"
-        "2. 四部和聲與對位法具備可精確驗證的數學規則（和弦內音、平行五八度、經過音級進解決），寫成 Verifier 零誤差、零偏見、計算僅毫秒級！\n"
-        "3. 但 Verifier 只要有規則漏洞就會被 GRPO 利用（v2.1 ~-同音高作弊）或引起過度避險（v2.2 躺平）——這正是本 Lab Part 1~6 的學習主軸。",
+        0.20,
+        0.22,
+        13.60,
+        2.15,
+        "為何不用 Reward Model（RM），而用「人工規則驗證器」？",
+        "1. 對話類 RLHF 因好壞難寫成公式，才需收集人類偏好 train RM。\n"
+        "2. 四部和聲具備精確規則，寫成 Verifier 零誤差且計算僅毫秒級！\n"
+        "3. Verifier 有漏洞會被鑽洞（v2.1）或躺平（v2.2），正是本 Lab 重點。",
         fc="#fff7ed",
         ec="#ea580c",
         title_color="#9a3412",
-        fontsize=10.2,
+        fontsize=15.5,
+        sub_fontsize=13.2,
+        lw=2.2,
     )
 
     ax.set_xlim(0, 14.0)
-    ax.set_ylim(0, 8.25)
+    ax.set_ylim(0, 8.75)
     ax.axis("off")
     fig.tight_layout()
     out = ASSETS_DIR / "satb_sft_grpo_pipeline.png"
@@ -377,107 +392,119 @@ def build_sft_grpo_pipeline_figure() -> Path:
 
 
 def build_grpo_clean_diagram() -> Path:
-    fig, ax = plt.subplots(figsize=(14.0, 5.8), dpi=180)
+    fig, ax = plt.subplots(figsize=(11.4, 6.0), dpi=180)
     fig.patch.set_facecolor("#ffffff")
     ax.set_facecolor("#ffffff")
 
-    ax.text(0.4, 5.42, "GRPO", fontsize=17.5, fontweight="bold", color="#0f172a", ha="left")
+    ax.text(0.25, 5.72, "GRPO", fontsize=24.5, fontweight="bold", color="#0f172a", ha="left")
     ax.text(
-        1.65,
-        5.42,
-        "（Group Relative Policy Optimization — 免 Critic/Value 模型，直接於同組輸出內做相對比較）",
-        fontsize=11.0,
-        color="#475569",
+        1.98,
+        5.72,
+        "（免 Critic 模型，直接於同組輸出內做相對比較）",
+        fontsize=15.0,
+        fontweight="bold",
+        color="#334155",
         ha="left",
     )
 
-    _draw_box(ax, 0.4, 2.05, 0.95, 0.9, "$q$", "Prompt\n(Key+S)", fc="#ffffff", ec="#64748b", fontsize=12)
-    _draw_box(ax, 1.85, 1.95, 2.05, 1.1, "Policy Model", r"$\pi_\theta$ (Qwen2.5 + LoRA)", fc="#fef3c7", ec="#d97706", fontsize=11)
+    _draw_box(ax, 0.25, 1.95, 1.05, 1.15, "$q$", "Prompt\nKey+S", fc="#ffffff", ec="#475569", fontsize=18.5, sub_fontsize=12.6)
+    _draw_box(ax, 1.72, 1.85, 2.25, 1.35, "Policy Model", r"$\pi_\theta$ (Qwen+LoRA)", fc="#fef3c7", ec="#d97706", fontsize=16.0, sub_fontsize=13.0)
 
-    grp_o = FancyBboxPatch((4.45, 0.72), 1.25, 3.15, boxstyle="round,pad=0.08,rounding_size=0.16", fc="#f1f5f9", ec="#cbd5e1", lw=1.2)
+    grp_o = FancyBboxPatch((4.38, 0.68), 1.32, 3.30, boxstyle="round,pad=0.08,rounding_size=0.16", fc="#f1f5f9", ec="#94a3b8", lw=1.5)
     ax.add_patch(grp_o)
-    for y_pos, lbl in [(3.25, r"$o_1$"), (2.40, r"$o_2$"), (0.95, r"$o_G$")]:
-        _draw_box(ax, 4.65, y_pos, 0.85, 0.52, lbl, fc="#ffffff", ec="#475569", fontsize=11.5)
-    ax.text(5.075, 1.90, "...", fontsize=14, fontweight="bold", color="#475569", ha="center", va="center")
+    for y_pos, lbl in [(3.30, r"$o_1$"), (2.40, r"$o_2$"), (0.92, r"$o_G$")]:
+        _draw_box(ax, 4.60, y_pos, 0.88, 0.58, lbl, fc="#ffffff", ec="#334155", fontsize=18.5)
+    ax.text(5.04, 1.90, "...", fontsize=20, fontweight="bold", color="#334155", ha="center", va="center")
 
-    _draw_box(ax, 6.25, 2.65, 2.35, 1.02, "Reference Model", r"$\pi_{\mathrm{ref}}$ (凍結 SFT 權重)", fc="#dbeafe", ec="#2563eb", fontsize=10.5)
+    _draw_box(ax, 6.12, 2.65, 2.55, 1.25, "Reference", r"$\pi_{\mathrm{ref}}$ (凍結 SFT)", fc="#dbeafe", ec="#2563eb", fontsize=15.8, sub_fontsize=13.2)
     _draw_box(
         ax,
-        6.25,
-        1.05,
-        2.35,
-        1.18,
-        "Rule-Based Verifier",
-        "人工設計對位與和聲規則\n(取代 trained Reward Model)",
+        6.12,
+        0.88,
+        2.55,
+        1.42,
+        "Rule Verifier",
+        "人工對位和聲規則\n(取代 RM)",
         fc="#dcfce7",
         ec="#16a34a",
         title_color="#14532d",
-        fontsize=10.2,
-        lw=2.0,
+        fontsize=15.8,
+        sub_fontsize=13.0,
+        lw=2.3,
     )
 
-    grp_r = FancyBboxPatch((9.1, 0.72), 1.15, 3.15, boxstyle="round,pad=0.08,rounding_size=0.16", fc="#f1f5f9", ec="#cbd5e1", lw=1.2)
+    grp_r = FancyBboxPatch((9.08, 0.68), 1.22, 3.30, boxstyle="round,pad=0.08,rounding_size=0.16", fc="#f1f5f9", ec="#94a3b8", lw=1.5)
     ax.add_patch(grp_r)
-    for y_pos, lbl in [(3.25, r"$r_1$"), (2.40, r"$r_2$"), (0.95, r"$r_G$")]:
-        _draw_box(ax, 9.28, y_pos, 0.78, 0.52, lbl, fc="#ffffff", ec="#475569", fontsize=11.5)
-    ax.text(9.67, 1.90, "...", fontsize=14, fontweight="bold", color="#475569", ha="center", va="center")
+    for y_pos, lbl in [(3.30, r"$r_1$"), (2.40, r"$r_2$"), (0.92, r"$r_G$")]:
+        _draw_box(ax, 9.28, y_pos, 0.82, 0.58, lbl, fc="#ffffff", ec="#334155", fontsize=18.5)
+    ax.text(9.69, 1.90, "...", fontsize=20, fontweight="bold", color="#334155", ha="center", va="center")
 
-    _draw_box(ax, 10.65, 1.90, 1.65, 1.1, "Group\nComputation", r"$(r_i - \mu) / (\sigma + \varepsilon)$", fc="#f8fafc", ec="#475569", fontsize=9.8)
+    _draw_box(ax, 10.68, 1.85, 1.82, 1.35, "Group\nCompute", r"$(r_i-\mu)/\sigma$", fc="#f8fafc", ec="#475569", fontsize=15.0, sub_fontsize=13.2)
 
-    grp_a = FancyBboxPatch((12.65, 0.72), 1.15, 3.15, boxstyle="round,pad=0.08,rounding_size=0.16", fc="#f1f5f9", ec="#cbd5e1", lw=1.2)
+    grp_a = FancyBboxPatch((12.88, 0.68), 1.22, 3.30, boxstyle="round,pad=0.08,rounding_size=0.16", fc="#f1f5f9", ec="#94a3b8", lw=1.5)
     ax.add_patch(grp_a)
-    for y_pos, lbl in [(3.25, r"$A_1$"), (2.40, r"$A_2$"), (0.95, r"$A_G$")]:
-        _draw_box(ax, 12.83, y_pos, 0.78, 0.52, lbl, fc="#ffffff", ec="#16a34a", fontsize=11.5)
-    ax.text(13.22, 1.90, "...", fontsize=14, fontweight="bold", color="#475569", ha="center", va="center")
+    for y_pos, lbl in [(3.30, r"$A_1$"), (2.40, r"$A_2$"), (0.92, r"$A_G$")]:
+        _draw_box(ax, 13.08, y_pos, 0.82, 0.58, lbl, fc="#ffffff", ec="#16a34a", fontsize=18.5)
+    ax.text(13.49, 1.90, "...", fontsize=20, fontweight="bold", color="#334155", ha="center", va="center")
 
-    ax.add_patch(FancyArrowPatch((1.45, 2.50), (1.75, 2.50), arrowstyle="->", color="#1e293b", lw=1.8, mutation_scale=13))
-    ax.add_patch(FancyArrowPatch((4.0, 2.50), (4.38, 2.50), arrowstyle="->", color="#1e293b", lw=1.8, mutation_scale=13))
-    ax.add_patch(FancyArrowPatch((5.78, 2.60), (6.18, 3.15), arrowstyle="->", color="#2563eb", lw=1.7, mutation_scale=12))
-    ax.add_patch(FancyArrowPatch((5.78, 2.20), (6.18, 1.65), arrowstyle="->", color="#16a34a", lw=1.7, mutation_scale=12))
-    ax.add_patch(FancyArrowPatch((8.72, 1.65), (9.02, 2.00), arrowstyle="->", color="#16a34a", lw=1.7, mutation_scale=12))
-    ax.add_patch(FancyArrowPatch((10.35, 2.45), (10.58, 2.45), arrowstyle="->", color="#1e293b", lw=1.8, mutation_scale=13))
-    ax.add_patch(FancyArrowPatch((12.38, 2.45), (12.58, 2.45), arrowstyle="->", color="#16a34a", lw=1.8, mutation_scale=13))
+    ax.add_patch(FancyArrowPatch((1.42, 2.52), (1.64, 2.52), arrowstyle="->", color="#0f172a", lw=2.2, mutation_scale=15))
+    ax.add_patch(FancyArrowPatch((4.08, 2.52), (4.30, 2.52), arrowstyle="->", color="#0f172a", lw=2.2, mutation_scale=15))
+    ax.add_patch(FancyArrowPatch((5.78, 2.65), (6.04, 3.22), arrowstyle="->", color="#2563eb", lw=2.0, mutation_scale=14))
+    ax.add_patch(FancyArrowPatch((5.78, 2.22), (6.04, 1.58), arrowstyle="->", color="#16a34a", lw=2.0, mutation_scale=14))
+    ax.add_patch(FancyArrowPatch((8.78, 1.58), (9.00, 2.02), arrowstyle="->", color="#16a34a", lw=2.0, mutation_scale=14))
+    ax.add_patch(FancyArrowPatch((10.38, 2.50), (10.60, 2.50), arrowstyle="->", color="#0f172a", lw=2.2, mutation_scale=15))
+    ax.add_patch(FancyArrowPatch((12.60, 2.50), (12.80, 2.50), arrowstyle="->", color="#16a34a", lw=2.2, mutation_scale=15))
 
     ax.add_patch(
         FancyArrowPatch(
-            (7.42, 3.78),
-            (3.25, 3.16),
-            connectionstyle="arc3,rad=0.25",
+            (7.40, 4.02),
+            (3.25, 3.30),
+            connectionstyle="arc3,rad=0.24",
             arrowstyle="->",
             color="#2563eb",
-            lw=2.0,
-            mutation_scale=14,
+            lw=2.3,
+            mutation_scale=16,
             zorder=5,
         )
     )
-    ax.text(5.25, 4.02, r"KL Divergence 約束 ($\beta = 0.04$)", fontsize=9.6, fontweight="bold", color="#2563eb", ha="center",
-            bbox=dict(boxstyle="round,pad=0.12", fc="white", ec="none", alpha=0.88), zorder=6)
+    ax.text(
+        5.55,
+        4.10,
+        r"KL 約束 ($\beta = 0.04$)",
+        fontsize=14.2,
+        fontweight="bold",
+        color="#1d4ed8",
+        ha="center",
+        bbox=dict(boxstyle="round,pad=0.14", fc="white", ec="none", alpha=0.92),
+        zorder=6,
+    )
 
     ax.add_patch(
         FancyArrowPatch(
-            (13.22, 3.96),
-            (2.55, 3.16),
-            connectionstyle="arc3,rad=0.20",
+            (13.49, 4.10),
+            (2.55, 3.30),
+            connectionstyle="arc3,rad=0.22",
             arrowstyle="->",
             color="#d97706",
-            lw=2.1,
-            mutation_scale=14,
+            lw=2.5,
+            mutation_scale=16,
             zorder=5,
         )
     )
-    ax.text(9.0, 5.02, r"Policy Gradient + PPO Clipped Surrogate Loss 更新 $\pi_\theta$", fontsize=10.0, fontweight="bold", color="#b45309", ha="center")
+    ax.text(9.05, 5.26, r"Policy Gradient + PPO Clipped Loss 更新 $\pi_\theta$", fontsize=14.6, fontweight="bold", color="#b45309", ha="center")
 
     ax.text(
-        7.0,
-        0.22,
-        "架構改編並重繪自教學影片出處：https://www.youtube.com/watch?v=HHmwrxxKnhY&t=1271s（本專案將 Reward Model 替換為人工規則驗證器）",
-        fontsize=8.8,
-        color="#64748b",
+        7.1,
+        0.18,
+        "出處：https://www.youtube.com/watch?v=HHmwrxxKnhY&t=1271s（將 RM 替換為人工規則驗證器）",
+        fontsize=12.2,
+        fontweight="bold",
+        color="#1e293b",
         ha="center",
     )
 
-    ax.set_xlim(0.1, 14.1)
-    ax.set_ylim(0.0, 5.85)
+    ax.set_xlim(0.05, 14.35)
+    ax.set_ylim(0.0, 6.20)
     ax.axis("off")
     fig.tight_layout()
     out = ASSETS_DIR / "grpo_architecture_clean.png"
