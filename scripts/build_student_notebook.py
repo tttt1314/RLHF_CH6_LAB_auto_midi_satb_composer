@@ -3,34 +3,30 @@
 
 from __future__ import annotations
 
-import base64
 import json
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-ASSETS_DIR = REPO_ROOT / "assets"
 OUT_NB = REPO_ROOT / "notebooks" / "RLHF_CH6_LAB_SATB_Composer.ipynb"
+RAW_ASSETS_BASE = (
+    "https://raw.githubusercontent.com/"
+    "tttt1314/RLHF_CH6_LAB_auto_midi_satb_composer/main/assets"
+)
 
 
 def md_cell(text: str, image_names: list[str] | None = None) -> dict:
-    lines = [line + "\n" for line in text.rstrip("\n").splitlines()]
+    # Google Colab does not reliably render Jupyter `attachment:` URIs on GitHub-opened notebooks,
+    # so resolve image references directly to public GitHub raw HTTPS URLs.
+    del image_names
+    resolved_text = text.replace("attachment:", f"{RAW_ASSETS_BASE}/")
+    lines = [line + "\n" for line in resolved_text.rstrip("\n").splitlines()]
     if lines:
         lines[-1] = lines[-1].rstrip("\n")
-    cell: dict = {
+    return {
         "cell_type": "markdown",
         "metadata": {},
         "source": lines,
     }
-    if image_names:
-        attachments = {}
-        for fname in image_names:
-            img_path = ASSETS_DIR / fname
-            if not img_path.exists():
-                raise FileNotFoundError(f"Missing figure asset: {img_path}")
-            b64 = base64.b64encode(img_path.read_bytes()).decode("ascii")
-            attachments[fname] = {"image/png": b64}
-        cell["attachments"] = attachments
-    return cell
 
 
 def code_cell(code: str) -> dict:

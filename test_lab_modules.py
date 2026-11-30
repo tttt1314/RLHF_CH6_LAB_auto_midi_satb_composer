@@ -132,12 +132,12 @@ def test_stage_examples_and_notebook() -> None:
     assert nb["nbformat"] == 4
     all_md = "\n".join("".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "markdown")
     assert "```mermaid" not in all_md.lower(), "Colab does not render raw mermaid blocks!"
+    assert "attachment:" not in all_md, "Use public GitHub raw HTTPS URLs for Colab image compatibility!"
     assert "https://www.youtube.com/watch?v=HHmwrxxKnhY&t=1271s" in all_md
     assert "\\mathcal{J}_{\\text{GRPO}}" in all_md
-    attached_names = set()
-    for c in nb["cells"]:
-        attached_names.update(c.get("attachments", {}).keys())
-    assert expected_assets.issubset(attached_names)
+    raw_base = "https://raw.githubusercontent.com/tttt1314/RLHF_CH6_LAB_auto_midi_satb_composer/main/assets/"
+    for fname in expected_assets:
+        assert f"{raw_base}{fname}" in all_md, f"Missing raw GitHub URL for {fname}"
     code_cells = [c for c in nb["cells"] if c["cell_type"] == "code"]
     assert len(code_cells) >= 14
     for idx, cell in enumerate(code_cells):
@@ -148,7 +148,7 @@ def test_stage_examples_and_notebook() -> None:
             if not line.lstrip().startswith(("!", "%"))
         ]
         ast.parse("\n".join(clean_lines), filename=f"student_nb_cell_{idx}")
-    print(f"[PASS] test_stage_examples_and_notebook ({len(nb['cells'])} cells, {len(code_cells)} code cells AST OK, 3 assets attached)")
+    print(f"[PASS] test_stage_examples_and_notebook ({len(nb['cells'])} cells, {len(code_cells)} code cells AST OK, 5 raw HTTPS PNGs verified)")
 
 
 if __name__ == "__main__":
