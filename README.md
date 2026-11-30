@@ -1,5 +1,8 @@
 # RLHF Chapter 6 Lab — Auto MIDI SATB Composer (`satb_v2.3`)
 
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/tttt1314/RLHF_CH6_LAB_auto_midi_satb_composer/blob/main/notebooks/RLHF_CH6_LAB_SATB_Composer.ipynb)
+[![Hugging Face Weights](https://img.shields.io/badge/HuggingFace-tony1123%2Fsatb--grpo--v2--lab-yellow)](https://huggingface.co/tony1123/satb-grpo-v2-lab)
+
 一個基於 **SFT + GRPO (Group Relative Policy Optimization)** 的四部和聲（SATB: Soprano, Alto, Tenor, Bass）自動編曲與可驗證獎勵強化學習（RLVR）實驗室。給定調性（Key）、16 拍和弦進行（Chord Progression）與高音主旋律（Soprano，含 8 分音符節奏變化），模型以 `Qwen/Qwen2.5-1.5B-Instruct`（4-bit LoRA，單張 Colab / GCP T4 GPU）自動生成兼具和聲理論合法性、對位獨立性、連結線（Tie）與裝飾音（Passing / Neighbor Tones）的三聲部伴奏（Bass / Tenor / Alto），並直接輸出標準 `.mid`、`.abc` 樂譜與可視化評測結果。
 
 ---
@@ -87,14 +90,14 @@
 - **Track B（90+ 分，需 Colab T4 GPU）**：
   - 在 **Part 6** 修改 `CUSTOM_REWARD_CONFIG` 與 `custom_musicality_bonus()` → 執行 1 秒防漏洞健檢 → 從 `v2.3` LoRA 接續進行快速 GRPO 微調（~10–15 分鐘）→ 比較微調前後 `.wav` 與指標差異並匯出 `trackB_submission.zip`。
 
-### 上傳 v2.0–v2.3 預訓權重到 Hugging Face Hub（教師／助教設定）
+### 預訓權重（Hugging Face Hub）與上傳腳本
+
+- 公開權重頁面：<https://huggingface.co/tony1123/satb-grpo-v2-lab>（包含 `v2.0`、`v2.1`、`v2.2`、`v2.3` 四個資料夾，Notebook Part 0 已預設填入 `HF_REPO_ID = "tony1123/satb-grpo-v2-lab"`）
 
 ```bash
 huggingface-cli login
-python3 scripts/upload_weights_hf.py --repo_id <your-hf-username>/satb-grpo-v2-lab
+python3 scripts/upload_weights_hf.py --repo_id tony1123/satb-grpo-v2-lab
 ```
-
-學生在 Notebook Part 0 填入 `HF_REPO_ID` 後，即可自動下載任一版本權重。
 
 ### 執行單元測試（不需 GPU）
 

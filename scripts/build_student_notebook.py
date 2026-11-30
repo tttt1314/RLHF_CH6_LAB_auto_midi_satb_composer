@@ -56,6 +56,9 @@ def build_cells() -> list[dict]:
         md_cell(
             """# RLHF Chapter 6 Lab：四部和聲（SATB）自動編曲與 Reward Engineering 實戰
 
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/tttt1314/RLHF_CH6_LAB_auto_midi_satb_composer/blob/main/notebooks/RLHF_CH6_LAB_SATB_Composer.ipynb)
+[![Hugging Face Weights](https://img.shields.io/badge/HuggingFace-SATB%20v2.0~v2.3%20LoRA-yellow)](https://huggingface.co/tony1123/satb-grpo-v2-lab)
+
 歡迎來到 **RLHF Chapter 6 Lab**！在這個實驗中，我們會使用 **SFT + GRPO (Group Relative Policy Optimization)** 訓練 `Qwen2.5-1.5B-Instruct`（4-bit LoRA），讓它根據**調性、16 拍和弦進行與高音主旋律（Soprano）**，自動寫出具備對位美感的 **Bass / Tenor / Alto** 三聲部伴奏，並輸出可播放的 `.wav` 音檔與 `.mid` 樂譜。
 
 ---
@@ -195,7 +198,7 @@ import sys
 from pathlib import Path
 
 #@markdown 若在 Google Colab 執行且環境尚未有程式碼，可填入課程 Git Repo URL 自動 clone（留空則使用目前資料夾）：
-GIT_REPO_URL = ""  #@param {type:"string"}
+GIT_REPO_URL = "https://github.com/tttt1314/RLHF_CH6_LAB_auto_midi_satb_composer.git"  #@param {type:"string"}
 #@markdown 勾選此項才會安裝 `unsloth / trl / datasets`（只有要跑訓練 `MODE="train"` 或 Track B 90+ 微調時才需要）：
 ENABLE_TRAINING_DEPS = False  #@param {type:"boolean"}
 #@markdown 在 Colab/Linux 安裝 FluidSynth + GM SoundFont 以便直接轉出 `.wav` 音檔：
@@ -249,8 +252,8 @@ import lab_utils as lu
 
 #@markdown 權重來源：`"auto"` 會優先讀本機 `checkpoints/`，找不到則從 `HF_REPO_ID` 下載：
 WEIGHTS_SOURCE = "auto"  #@param ["auto", "local", "hf"]
-#@markdown 若本機沒有 `checkpoints/`，請填入助教/課程提供的 Hugging Face Repo ID（例如 `"tony/satb-grpo-v2-lab"`）：
-HF_REPO_ID = ""  #@param {type:"string"}
+#@markdown 若本機沒有 `checkpoints/`，請填入助教/課程提供的 Hugging Face Repo ID（預設已填入本課程公開權重）：
+HF_REPO_ID = "tony1123/satb-grpo-v2-lab"  #@param {type:"string"}
 #@markdown 推論時每次抽樣幾組候選挑最高分（`0` = 純 Greedy；`2` = Greedy + 2 次取樣擇優，推薦）：
 DEFAULT_BEST_OF = 2  #@param {type:"integer"}
 
