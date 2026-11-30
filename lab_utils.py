@@ -323,6 +323,24 @@ def resolve_lora_source(
     )
 
 
+def clear_model_cache() -> None:
+    """Unload any cached inference models and reclaim CPU/CUDA/MPS memory."""
+    import gc
+
+    if _MODEL_CACHE:
+        _MODEL_CACHE.clear()
+    gc.collect()
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        if hasattr(torch, "mps") and hasattr(torch.mps, "empty_cache"):
+            torch.mps.empty_cache()
+    except Exception:
+        pass
+
+
 def load_satb_model(
     version: str = "v2.3",
     source: str = "auto",
@@ -338,6 +356,10 @@ def load_satb_model(
     cache_key = (base_model_id, resolved_path, subfolder or "")
     if cache_key in _MODEL_CACHE:
         return _MODEL_CACHE[cache_key]
+
+    # Single-slot model cache: evict previous version before loading a new one so Colab RAM/VRAM never OOMs.
+    if _MODEL_CACHE:
+        clear_model_cache()
 
     import torch
     from peft import PeftModel
@@ -503,7 +525,10 @@ def run_stage_training(
     grpo_steps_override: int | None = None,
 ) -> dict:
     """Train or fine-tune a stage/custom SATB GRPO LoRA model (requires CUDA GPU + Unsloth)."""
+    import gc
     import torch
+
+    clear_model_cache()
 
     if not torch.cuda.is_available():
         raise RuntimeError(
@@ -713,6 +738,10 @@ def run_stage_training(
     }
     print(f"\n[訓練完成] Saved LoRA to {final_lora_dir}")
     print(json.dumps(summary, indent=2, ensure_ascii=False))
+    del trainer, model
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
     return {"lora_dir": str(final_lora_dir), "summary": summary, "log_history": log_hist}
 
 
@@ -735,8 +764,12 @@ def plot_reward_curve(log_history: list[dict], title: str = "GRPO Reward Curve")
     plt.show()
 
 
-def package_submission(file_paths: list[str | Path], zip_path: str | Path) -> Path:
-    """Bundle existing submission artifacts into a single zip file."""
+def package_submission(
+    file_paths: list[str | Path],
+    zip_path: str | Path,
+    auto_download_colab: bool = True,
+) -> Path:
+    """Bundle existing submission artifacts into a single zip file (with Colab auto-download)."""
     zp = Path(zip_path)
     zp.parent.mkdir(parents=True, exist_ok=True)
     added: list[str] = []
@@ -749,4 +782,11 @@ def package_submission(file_paths: list[str | Path], zip_path: str | Path) -> Pa
                 zf.write(fp, arcname=fp.name)
                 added.append(fp.name)
     print(f"[打包完成] {zp}（共納入 {len(added)} 個檔案：{', '.join(added)}）")
+    if auto_download_colab:
+        try:
+            from google.colab import files as colab_files
+
+            colab_files.download(str(zp))
+        except Exception:
+            pass
     return zp

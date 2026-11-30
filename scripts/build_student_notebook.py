@@ -225,11 +225,30 @@ if str(repo_root) not in sys.path:
     sys.path.insert(0, str(repo_root))
 print(f"Repo root: {repo_root}")
 
-# 2. Install Python packages cleanly
-pkgs = ["mido", "matplotlib", "numpy", "transformers", "peft", "accelerate", "huggingface_hub"]
+# 2. Install only missing Python packages cleanly (avoids Colab Restart Session prompts)
+import importlib.util
+
+need = [
+    pkg for mod, pkg in (
+        ("mido", "mido"),
+        ("matplotlib", "matplotlib"),
+        ("numpy", "numpy"),
+        ("transformers", "transformers"),
+        ("peft", "peft"),
+        ("accelerate", "accelerate"),
+        ("huggingface_hub", "huggingface_hub"),
+    )
+    if importlib.util.find_spec(mod) is None
+]
 if ENABLE_TRAINING_DEPS:
-    pkgs.extend(["unsloth", "trl", "datasets"])
-subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", *pkgs])
+    for mod, pkg in (("unsloth", "unsloth"), ("trl", "trl"), ("datasets", "datasets")):
+        if importlib.util.find_spec(mod) is None:
+            need.append(pkg)
+if need:
+    print("Installing missing packages:", need)
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", *need])
+else:
+    print("All required Python packages already installed.")
 
 # 3. Optional FluidSynth on Linux / Colab for .mid -> .wav synthesis
 if INSTALL_FLUIDSYNTH and sys.platform.startswith("linux") and shutil.which("fluidsynth") is None:
@@ -246,6 +265,7 @@ if torch.cuda.is_available():
     cells.append(
         code_cell(
             """#@title Part 0-2：全域設定（預訓權重來源）
+from pathlib import Path
 import satb_v2_core as v2
 import reward_versions as rv
 import lab_utils as lu
@@ -322,14 +342,7 @@ print("Lab helpers ready! SoundFont found:", lu.find_soundfont())"""
 - `1` 次違規 → 扣一半
 - **`>= 2` 次違規 → 全部一律給固定低分 `0.02`！**
 
-```mermaid
-xychart-beta
-    title "平行五八度得分曲線：v2.0 斷崖 vs v2.1+ 平滑衰減"
-    x-axis ["0次", "1次", "2次", "3次", "4次", "5次", "6次"]
-    y-axis "對位分數" 0 --> 0.28
-    line [0.27, 0.135, 0.02, 0.02, 0.02, 0.02, 0.02]
-    line [0.27, 0.205, 0.156, 0.119, 0.090, 0.068, 0.052]
-```
+![v2.0 平行五八度梯度懸崖 vs v2.1+ 平滑衰減曲線](attachment:reward_cliff_curve.png)
 
 **為什麼會失敗？**
 SFT 剛起步的模型常犯 4～6 次平行五八度；在 GRPO 同一組樣本裡，犯 6 次跟進步到犯 2 次都拿到一樣的 `0.02`（**梯度 = 0**），模型完全收不到「正在變好」的訊號！最後模型乾脆放棄修對位與和弦完整度，只拿最低安全分：**和弦完整度跌到 `24.17%`、裝飾音 `0.10` 個、`Beat Gold DP = 0.00%`**。
@@ -342,7 +355,8 @@ elif total_parallel_violations == 1:
     parallel_part = 0.5 * 0.13 * ...
 else:
     parallel_part = 0.02 * (on_beat_legality_rate ** 2)  # <-- >=2 次全部卡死在 0.02！
-```"""
+```""",
+            image_names=["reward_cliff_curve.png"],
         )
     )
 
@@ -418,16 +432,10 @@ _ = run_or_train_stage("v2.1", STAGE_2_MODE, STAGE_2_FULL_TRAIN, STAGE_2_PRESET)
 - 格式正確率：**100.00%**、非法反拍：**0.00**、和弦完整度：**90.00%**
 - **但是！平均裝飾音從 `2.73` 暴跌到只剩 `0.33` 個，反而把整首塞滿 `20.6` 個延音 `~`！**
 
-```mermaid
-flowchart TD
-    S["模型面臨選擇：這一拍要不要冒險加八分音符裝飾？"]
-    S -->|"選擇 A：躺平不裝飾 (只寫 ~ 或四分音符)"| A["免費安全分 +0.080（風險 = 0）"]
-    S -->|"選擇 B：寫一個八分音符裝飾"| B{"是否完全符合嚴格規則？"}
-    B -->|"✅ 寫對"| C["約 +0.022"]
-    B -->|"❌ 失誤 1 音"| D["沒收 +0.080 再扣分 = -0.101（風險報酬比 1 : 4.5！）"]
-```
+![v2.2 避險躺平期望值決策樹 vs v2.3 風險對稱](attachment:risk_aversion_tree.png)
 
-因為 **寫對賺 `0.022`、寫錯卻慘賠 `0.101`**，期望值要勝率 > 82% 才划算，GRPO 很快就學會：「**乾脆都不裝飾，零風險躺平拿安全分**」！"""
+因為 **寫對賺 `0.022`、寫錯卻慘賠 `0.101`**，期望值要勝率 > 82% 才划算，GRPO 很快就學會：「**乾脆都不裝飾，零風險躺平拿安全分**」！""",
+            image_names=["risk_aversion_tree.png"],
         )
     )
 
