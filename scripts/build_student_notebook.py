@@ -98,7 +98,7 @@ def build_cells() -> list[dict]:
 | :--- | :---: | :--- |
 | **1. Format** | `0.10` | `<satb>` 標籤完整、16 拍格式正確、第 1 拍不含違規延音 `~` |
 | **2. Harmony** | `0.28` | 正拍和弦內音正確率、Bass 根音／轉位吻合、三/七和弦音組完整度 |
-| **3. Structure & Counterpoint** | `0.27` | `B ≤ T ≤ A ≤ S` 不交叉、相鄰聲部間距 ≤ 一個八度、**平行五/八度**以 $0.76^{\text{violations}}$ 平滑扣分 |
+| **3. Structure & Counterpoint** | `0.27` | `B ≤ T ≤ A ≤ S` 不交叉、相鄰聲部間距 ≤ 一個八度、**平行五/八度**以 $0.76^{\\mathrm{violations}}$ 平滑扣分 |
 | **4. Variation & Musicality** | `0.30` | 內聲部流動 (`0.04`) + 不呆板重複起音 (`0.04`) + 異拍錯開 (`0.10`) + 合法裝飾音 (`0.12`) − 非法反拍懲罰 (`0.025 × 次數`) |
 | **5. Mastery Bonus** | `0.05` | 同時達成「零違規 + ≥ 4 合法裝飾 + ≥ 4 錯開拍」的額外完美獎勵 |"""
             ,
@@ -148,7 +148,7 @@ def build_cells() -> list[dict]:
 我們寫的對位規則驗證器包含大量的 `if / else` 判斷（例如是否平行五度），對模型權重 $\\theta$ 來說**完全不可微分**。
 **Policy Gradient** 的核心想法是：不對分數本身微分，而是**對模型生成這段音符的對數機率 $\\log \\pi_\\theta$ 微分**，再乘上表現好壞的權重（Advantage $A$）：
 
-$$\\nabla_\\theta \\mathcal{J}(\\theta) = \\mathbb{E}_{q \\sim P(Q),\\, o \\sim \\pi_\\theta(\\cdot|q)} \\left[ \\sum_{t=1}^{|o|} \\hat{A}_t \\, \\nabla_\\theta \\log \\pi_\\theta(o_t \\mid q, o_{<t}) \\right]$$
+$$\\nabla_\\theta J(\\theta) = \\mathrm{E}_{q \\sim P(Q),\\, o \\sim \\pi_\\theta(\\cdot|q)} \\left[ \\sum_{t=1}^{|o|} \\hat{A}_t \\, \\nabla_\\theta \\log \\pi_\\theta(o_t \\mid q, o_{<t}) \\right]$$
 
 - 當產出的伴奏 $o$ 分數比別人高（$\\hat{A}_t > 0$），梯度就**提高**這些音符 token 出現的機率；
 - 反之若犯了平行五度或非法反拍（$\\hat{A}_t < 0$），梯度就**壓低**這些音符 token 的機率。
@@ -160,7 +160,7 @@ $$\\nabla_\\theta \\mathcal{J}(\\theta) = \\mathbb{E}_{q \\sim P(Q),\\, o \\sim 
 傳統 PPO 需要額外訓練一個跟主模型一樣大的 **Value / Critic Model** 來估計基線（Baseline），在單張 Colab T4 GPU（16 GB VRAM）上極難塞下。
 **GRPO** 改為對同一個 Prompt $q$ 一次採樣一組 $G$ 個輸出 $\\{o_1, o_2, \\dots, o_G\\}$（本實驗設 $G=4$），直接用人工規則驗證器算出每個輸出的分數 $\\{r_1, r_2, \\dots, r_G\\}$，並在**同組內做標準化**當作優勢值：
 
-$$\\hat{A}_{i,t} = \\frac{r_i - \\operatorname{mean}(\\{r_1, \\dots, r_G\\})}{\\operatorname{std}(\\{r_1, \\dots, r_G\\}) + \\varepsilon}$$
+$$\\hat{A}_{i,t} = \\frac{r_i - \\mathrm{mean}(\\{r_1, \\dots, r_G\\})}{\\mathrm{std}(\\{r_1, \\dots, r_G\\}) + \\varepsilon}$$
 
 - **直覺**：同一個問題比同一組的平均值還高分，就是正向鼓勵（$+A_i$）；比組內平均差，就是負向修正（$-A_i$）。
 
@@ -168,17 +168,17 @@ $$\\hat{A}_{i,t} = \\frac{r_i - \\operatorname{mean}(\\{r_1, \\dots, r_G\\})}{\\
 
 ### 3. GRPO 目標函數與 Loss 設計（PPO Clipped Loss + KL Divergence 約束）
 
-實際更新時，為了避免單步更新過猛或偏離原本學會的語言/樂譜語法，GRPO 結合了 **PPO 截斷代理目標（Clipped Surrogate Objective）** 與 **KL 散度懲罰（KL Divergence Penalty）**。最大化目標 $\\mathcal{J}_{\\text{GRPO}}(\\theta)$（等同於最小化 Loss $\\mathcal{L}_{\\text{GRPO}}(\\theta) = -\\mathcal{J}_{\\text{GRPO}}(\\theta)$）寫為：
+實際更新時，為了避免單步更新過猛或偏離原本學會的語言/樂譜語法，GRPO 結合了 **PPO 截斷代理目標（Clipped Surrogate Objective）** 與 **KL 散度懲罰（KL Divergence Penalty）**。最大化目標 $J_{\\mathrm{GRPO}}(\\theta)$（等同於最小化 Loss $L_{\\mathrm{GRPO}}(\\theta) = -J_{\\mathrm{GRPO}}(\\theta)$）寫為：
 
-$$\\mathcal{J}_{\\text{GRPO}}(\\theta) = \\mathbb{E}_{q \\sim P(Q),\\, \\{o_i\\}_{i=1}^G \\sim \\pi_{\\theta_{\\text{old}}}} \\left[ \\frac{1}{G} \\sum_{i=1}^{G} \\frac{1}{|o_i|} \\sum_{t=1}^{|o_i|} \\left( \\min\\!\\Big( \\rho_{i,t}(\\theta)\\hat{A}_{i,t},\\; \\operatorname{clip}\\!\\big(\\rho_{i,t}(\\theta),\\, 1-\\epsilon,\\, 1+\\epsilon\\big)\\hat{A}_{i,t} \\Big) - \\beta\\, \\mathbb{D}_{\\text{KL}}\\!\\big(\\pi_\\theta \\parallel \\pi_{\\text{ref}}\\big) \\right) \\right]$$
+$$J_{\\mathrm{GRPO}}(\\theta) = \\mathrm{E}_{q \\sim P(Q),\\, \\{o_i\\}_{i=1}^G \\sim \\pi_{\\theta_{\\mathrm{old}}}} \\left[ \\frac{1}{G} \\sum_{i=1}^{G} \\frac{1}{|o_i|} \\sum_{t=1}^{|o_i|} \\left( \\min\\left( \\rho_{i,t}(\\theta)\\hat{A}_{i,t},\\; \\mathrm{clip}(\\rho_{i,t}(\\theta),\\, 1-\\epsilon,\\, 1+\\epsilon)\\hat{A}_{i,t} \\right) - \\beta\\, D_{\\mathrm{KL}}(\\pi_\\theta \\parallel \\pi_{\\mathrm{ref}}) \\right) \\right]$$
 
 其中：
 1. **重要性採樣比率（Importance Ratio）**：比較新舊策略在每個 token 上的機率比值
-   $$\\rho_{i,t}(\\theta) = \\frac{\\pi_\\theta(o_{i,t} \\mid q, o_{i,<t})}{\\pi_{\\theta_{\\text{old}}}(o_{i,t} \\mid q, o_{i,<t})}$$
-2. **PPO Clipped Surrogate（防止步子扯太大）**：透過 $\\operatorname{clip}(\\rho_{i,t}, 1-\\epsilon, 1+\\epsilon)$ 把單次機率更新幅度限制在信賴區間 $[1-\\epsilon, 1+\\epsilon]$ 內，避免偶發的高分樣本把模型權重一次拉壞。
-3. **KL Divergence 約束（拴住模型不忘本，本實驗 $\\beta = 0.04$）**：以凍結的 SFT 模型當作參考分佈 $\\pi_{\\text{ref}}$，採用保證非負的無偏估計式：
-   $$\\mathbb{D}_{\\text{KL}}\\!\\big(\\pi_\\theta \\parallel \\pi_{\\text{ref}}\\big) = \\frac{\\pi_{\\text{ref}}(o_{i,t} \\mid q, o_{i,<t})}{\\pi_\\theta(o_{i,t} \\mid q, o_{i,<t})} - \\log \\frac{\\pi_{\\text{ref}}(o_{i,t} \\mid q, o_{i,<t})}{\\pi_\\theta(o_{i,t} \\mid q, o_{i,<t})} - 1 \\ge 0$$
-   - 它的物理意義是**拉住 $\\pi_\\theta$ 不要為了騙分數而完全跑離原本會寫合理樂譜的 $\\pi_{\\text{ref}}$**（這也是為何 Part 2 v2.1 雖有漏洞但還沒壞掉格式，以及為何修改 Reward 時權重與對稱性如此關鍵！）。"""
+   $$\\rho_{i,t}(\\theta) = \\frac{\\pi_\\theta(o_{i,t} \\mid q, o_{i,<t})}{\\pi_{\\theta_{\\mathrm{old}}}(o_{i,t} \\mid q, o_{i,<t})}$$
+2. **PPO Clipped Surrogate（防止步子扯太大）**：透過 $\\mathrm{clip}(\\rho_{i,t}, 1-\\epsilon, 1+\\epsilon)$ 把單次機率更新幅度限制在信賴區間 $[1-\\epsilon, 1+\\epsilon]$ 內，避免偶發的高分樣本把模型權重一次拉壞。
+3. **KL Divergence 約束（拴住模型不忘本，本實驗 $\\beta = 0.04$）**：以凍結的 SFT 模型當作參考分佈 $\\pi_{\\mathrm{ref}}$，採用保證非負的無偏估計式：
+   $$D_{\\mathrm{KL}}(\\pi_\\theta \\parallel \\pi_{\\mathrm{ref}}) = \\frac{\\pi_{\\mathrm{ref}}(o_{i,t} \\mid q, o_{i,<t})}{\\pi_\\theta(o_{i,t} \\mid q, o_{i,<t})} - \\log \\frac{\\pi_{\\mathrm{ref}}(o_{i,t} \\mid q, o_{i,<t})}{\\pi_\\theta(o_{i,t} \\mid q, o_{i,<t})} - 1 \\ge 0$$
+   - 它的物理意義是**拉住 $\\pi_\\theta$ 不要為了騙分數而完全跑離原本會寫合理樂譜的 $\\pi_{\\mathrm{ref}}$**（這也是為何 Part 2 v2.1 雖有漏洞但還沒壞掉格式，以及為何修改 Reward 時權重與對稱性如此關鍵！）。"""
             ,
             image_names=["grpo_architecture_clean.png"],
         )

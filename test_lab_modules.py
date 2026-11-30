@@ -133,8 +133,10 @@ def test_stage_examples_and_notebook() -> None:
     all_md = "\n".join("".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "markdown")
     assert "```mermaid" not in all_md.lower(), "Colab does not render raw mermaid blocks!"
     assert "attachment:" not in all_md, "Use public GitHub raw HTTPS URLs for Colab image compatibility!"
+    assert not any(ord(ch) < 32 and ch != "\n" for ch in all_md), "Found unescaped ASCII control char in Markdown!"
+    assert "\\mathcal{" not in all_md and "\\mathbb{" not in all_md, "Avoid fragile \\mathcal / \\mathbb glyphs on Colab!"
     assert "https://www.youtube.com/watch?v=HHmwrxxKnhY&t=1271s" in all_md
-    assert "\\mathcal{J}_{\\text{GRPO}}" in all_md
+    assert "J_{\\mathrm{GRPO}}" in all_md
     raw_base = "https://raw.githubusercontent.com/tttt1314/RLHF_CH6_LAB_auto_midi_satb_composer/main/assets/"
     for fname in expected_assets:
         assert f"{raw_base}{fname}" in all_md, f"Missing raw GitHub URL for {fname}"
