@@ -9,8 +9,13 @@ import os
 import sys
 import tempfile
 import zipfile
+from contextlib import nullcontext, redirect_stdout
+from html import escape
+from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import TestCase
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parent
 if str(REPO_ROOT) not in sys.path:
@@ -103,6 +108,125 @@ def test_lab_utils_and_presets() -> None:
         assert zp.exists() and zp.stat().st_size > 0
     lu.clear_model_cache()
     print("[PASS] test_lab_utils_and_presets")
+
+
+def test_llm_io_trace() -> None:
+    preset = lu.PRESET_MELODIES["canon_climax"]
+    key, chords, soprano = (preset[field] for field in ("key", "chords", "soprano"))
+    solution = v2.solve_gold_dp_v2(key, chords, soprano)
+    assert solution is not None
+    bass, tenor, alto = ([v2.midi_to_note(beat[i], False) for beat in solution] for i in range(3))
+    valid = v2.format_satb_v2_completion(bass, tenor, alto)
+    tied = valid + "\n<extra>&候選"
+    invalid = "<satb>無法解析 & 不應成為 HTML</satb>"
+    messages = v2.make_satb_v2_prompt_row(key, chords, soprano)["prompt"]
+    template = "\n".join(f"<{message['role']}>\n{message['content']}" for message in messages)
+    template += "\n<assistant>"
+
+    class FakeInputs(dict):
+        def to(self, device):
+            assert device == "cpu"
+            return self
+
+    prompt_ids = [12, 34, 56, 78]
+    input_ids = SimpleNamespace(shape=(1, len(prompt_ids)))
+    inputs = FakeInputs(input_ids=input_ids, attention_mask=SimpleNamespace(shape=input_ids.shape))
+
+    def run(out_dir, completions, *, trace, rich, best_of):
+        displayed = []
+        stdout = StringIO()
+        generation_calls = []
+        seeds = []
+        suffixes = [[100 + i] * (i + 2) for i in range(len(completions))]
+
+        class FakeTokenizer:
+            pad_token_id = 1
+            eos_token_id = 2
+
+            def apply_chat_template(self, prompt, *, tokenize, add_generation_prompt):
+                assert prompt == messages and not tokenize and add_generation_prompt
+                return template
+
+            def __call__(self, text, *, return_tensors):
+                assert text == template and return_tensors == "pt"
+                return inputs
+
+            def decode(self, tokens, *, skip_special_tokens):
+                assert skip_special_tokens
+                return completions[suffixes.index(tokens)]
+
+        class FakeModel:
+            device = "cpu"
+            dtype = "torch.float32"
+
+            def generate(self, **kwargs):
+                if trace:
+                    output = "".join(displayed) if rich else stdout.getvalue()
+                    assert (escape(template) if rich else template) in output
+                index = len(generation_calls)
+                generation_calls.append(kwargs)
+                return [prompt_ids + suffixes[index]]
+
+        modules = {
+            "torch": SimpleNamespace(manual_seed=seeds.append, no_grad=nullcontext),
+            "IPython": SimpleNamespace(get_ipython=lambda: object() if rich else None),
+            "IPython.display": SimpleNamespace(HTML=str, display=displayed.append),
+        }
+        # The malformed candidate has higher reward. The two parseable candidates tie.
+        # format_ok is deliberately false to distinguish format checks from parseability.
+        def evaluate(raw, *_args, **_kwargs):
+            return {"total_score": 0.9 if raw == invalid else 0.4, "format_ok": False}
+
+        with (
+            patch.dict(sys.modules, modules),
+            patch.object(rv, "evaluate_with_config", side_effect=evaluate) as reward,
+            redirect_stdout(stdout),
+        ):
+            trace_option = {"show_llm_io": True} if trace else {}
+            result = lu.generate_and_export(
+                key, chords, soprano, bpm=preset["bpm"], best_of=best_of,
+                model_bundle=(FakeModel(), FakeTokenizer(), "cpu"),
+                out_dir=out_dir, render_wav=False, **trace_option,
+            )
+        assert [call.args[0] for call in reward.call_args_list] == list(completions)
+        expected_calls = [
+            {**inputs, "max_new_tokens": 320, "pad_token_id": 1, "eos_token_id": 2, "do_sample": i > 0}
+            for i in range(len(completions))
+        ]
+        for call in expected_calls[1:]:
+            call.update(temperature=0.75, top_p=0.9)
+        assert generation_calls == expected_calls and seeds == list(range(101, 100 + len(completions)))
+        return result, stdout.getvalue(), "".join(displayed)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        results, stdout, html = run(tmp, [invalid, valid, tied], trace=True, rich=True, best_of=2)
+        quiet, quiet_stdout, quiet_html = run(tmp, [invalid, valid, tied], trace=False, rich=True, best_of=2)
+        assert results == quiet and not quiet_html
+        assert template not in quiet_stdout and "model.generate" not in quiet_stdout
+        assert results["raw"] == valid and results["parsed"] == v2.extract_satb_v2(valid)[0]
+        assert html.count("<details") == html.count("</details>") == 4
+        assert all(" open" not in tag.split(">")[0] for tag in html.split("<details")[1:])
+        assert all(escape(value) in html for value in (template, invalid, valid, tied))
+        assert "<satb>" not in html and "<assistant>" not in html
+        io_trace = stdout + html
+        for value in (
+            "4 tokens", "max_new_tokens=320", "temperature=0.75", "top_p=0.9",
+            "seed=101", "seed=102", "SATB 無法解析，reward=0.900",
+            "SATB 可解析，reward=0.400", "採用候選 2",
+        ):
+            assert value in io_trace
+
+        greedy, text, no_html = run(tmp, [valid], trace=True, rich=False, best_of=0)
+        assert not no_html and greedy["raw"] == valid
+        assert template in text and valid in text
+        assert "model.generate(**inputs, **gen_kwargs)" in text and "tokenizer.decode" in text
+        assert "採用候選 1" in text and all(value not in text for value in ("temperature=", "top_p=", "seed="))
+
+        failed, text, _ = run(tmp, [invalid], trace=True, rich=False, best_of=0)
+        assert invalid in text and "無法解析任何候選" in text
+        assert failed["parsed"] is None
+        assert all(failed[field] is None for field in ("mid_path", "abc_path", "wav_path"))
+    print("[PASS] test_llm_io_trace")
 
 
 def test_stage_examples_and_notebook() -> None:
@@ -221,6 +345,7 @@ def test_notebook_track_a_submission_guards() -> None:
 if __name__ == "__main__":
     test_reward_versions_parity_and_stages()
     test_lab_utils_and_presets()
+    test_llm_io_trace()
     test_stage_examples_and_notebook()
     test_notebook_track_a_submission_guards()
     print("\nALL LAB MODULE & NOTEBOOK TESTS PASSED!")

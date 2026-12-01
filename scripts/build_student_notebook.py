@@ -374,11 +374,11 @@ import reward_versions as rv
 import lab_utils as lu
 
 # A GitHub notebook can be reopened while Colab still holds a previous checkout.
-if "show_progress" not in signature(lu.generate_and_export).parameters:
+if "show_llm_io" not in signature(lu.generate_and_export).parameters:
     lu = reload(lu)
     lab_dir = Path(lu.__file__).resolve().parent
     if (
-        "show_progress" not in signature(lu.generate_and_export).parameters
+        "show_llm_io" not in signature(lu.generate_and_export).parameters
         and globals().get("in_colab")
         and lab_dir == Path("/content/RLHF_CH6_LAB_auto_midi_satb_composer")
         and (lab_dir / ".git").exists()
@@ -389,7 +389,7 @@ if "show_progress" not in signature(lu.generate_and_export).parameters:
             timeout=45,
         )
         lu = reload(lu)
-    if "show_progress" not in signature(lu.generate_and_export).parameters:
+    if "show_llm_io" not in signature(lu.generate_and_export).parameters:
         raise RuntimeError("請先將專案程式碼更新到新版，再執行 Part 0-2。")
 
 #@markdown 權重來源：`"auto"` 會優先讀本機 `checkpoints/`，找不到則從 `HF_REPO_ID` 下載：
@@ -401,6 +401,8 @@ GREEDY_FAST_MODE = False  #@param {type:"boolean"}
 #@markdown 標準模式在 1 組 greedy 之外再生成幾組 sampling 候選，預設 `2`。
 DEFAULT_BEST_OF = 2  #@param {type:"integer"}
 INFERENCE_BEST_OF = 0 if GREEDY_FAST_MODE else DEFAULT_BEST_OF
+#@markdown 顯示實際的模型輸入、生成參數及各候選結果。展開區塊可查看完整 prompt 與原文。
+SHOW_LLM_IO = True  #@param {type:"boolean"}
 
 def run_or_train_stage(version: str, mode: str, full_train: bool, preset_name: str):
     \"\"\"Helper used in Part 1 ~ Part 4 to switch smoothly between pretrained playback and live training.\"\"\"
@@ -430,12 +432,14 @@ def run_or_train_stage(version: str, mode: str, full_train: bool, preset_name: s
         bpm=preset["bpm"],
         best_of=INFERENCE_BEST_OF,
         show_progress=True,
+        show_llm_io=SHOW_LLM_IO,
         out_dir=f"lab_outputs/{version.replace('.', '')}",
         prefix=f"interactive_{version.replace('.', '')}_{preset_name}",
         config=cfg,
     )
-    print("\\n--- 生成結果 (<satb>) ---")
-    print(res["raw"])
+    if not SHOW_LLM_IO or lora_target == "gold_dp":
+        print("\\n--- 生成結果 (<satb>) ---")
+        print(res["raw"])
     ev = res["eval"]
     print(
         f"\\n[{version} 評估] Total={ev['total_score']:.3f} | "
@@ -721,6 +725,7 @@ for ver in versions_list:
         bpm=MY_BPM,
         best_of=INFERENCE_BEST_OF,
         show_progress=True,
+        show_llm_io=SHOW_LLM_IO,
         out_dir="lab_outputs/track_a",
         prefix=f"my_{ver.replace('.', '')}_{MY_KEY}",
     )
@@ -734,8 +739,9 @@ for ver in versions_list:
     )
 
 for ver, res in TRACK_A_RESULTS.items():
-    print(f"\\n=== {ver} 生成的 <satb> ===")
-    print(res["raw"])
+    if not SHOW_LLM_IO or ver == "gold_dp":
+        print(f"\\n=== {ver} 生成的 <satb> ===")
+        print(res["raw"])
     audio_ready = lu.display_audio_player(
         wav_path=res["wav_path"],
         mid_path=res["mid_path"],
@@ -918,6 +924,7 @@ else:
         bpm=MY_BPM,
         best_of=INFERENCE_BEST_OF,
         show_progress=True,
+        show_llm_io=SHOW_LLM_IO,
         out_dir="lab_outputs/track_b",
         prefix=f"before_v23_{MY_KEY}",
         config=CUSTOM_REWARD_CONFIG,
@@ -932,6 +939,7 @@ else:
         bpm=MY_BPM,
         best_of=INFERENCE_BEST_OF,
         show_progress=True,
+        show_llm_io=SHOW_LLM_IO,
         out_dir="lab_outputs/track_b",
         prefix=f"after_custom_{MY_KEY}",
         config=CUSTOM_REWARD_CONFIG,

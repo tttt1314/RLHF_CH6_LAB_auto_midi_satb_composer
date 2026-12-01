@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import time
 import zipfile
+from html import escape
 from pathlib import Path
 from typing import Callable
 
@@ -399,6 +400,24 @@ def load_satb_model(
     return bundle
 
 
+def _display_llm_text(title: str, text: str) -> None:
+    """Fold long inference text in notebook output and print it in a terminal."""
+    try:
+        from IPython import get_ipython
+        from IPython.display import HTML, display
+
+        if get_ipython() is not None:
+            display(HTML(
+                f"<details><summary>{escape(title)}</summary>"
+                f'<pre style="white-space: pre-wrap; overflow-wrap: anywhere;">{escape(text)}</pre>'
+                "</details>"
+            ))
+            return
+    except Exception:
+        pass
+    print(f"{title}\n{text}", flush=True)
+
+
 def generate_and_export(
     key: str,
     chords: str | list[str],
@@ -416,6 +435,7 @@ def generate_and_export(
     config: dict | None = None,
     custom_bonus_fn: Callable[[dict, list[str], list[str], list[str]], float] | None = None,
     show_progress: bool = False,
+    show_llm_io: bool = False,
 ) -> dict:
     """Generate accompaniment with Gold DP or a LoRA model, evaluate, and export MIDI/ABC/WAV."""
     chord_list = parse_token_list(chords)
@@ -430,6 +450,8 @@ def generate_and_export(
     prefer_flats = key in v2.KEY_PREFER_FLATS
 
     if version == "gold_dp":
+        if show_llm_io:
+            print("[gold_dp] Gold DP 用 dynamic programming 求解 Bass、Tenor、Alto。", flush=True)
         dp_bta = v2.solve_gold_dp_v2(key, chord_list, sop_list)
         assert dp_bta is not None
         b_toks = [v2.midi_to_note(x[0], prefer_flats) for x in dp_bta]
@@ -441,7 +463,7 @@ def generate_and_export(
     else:
         import torch
 
-        if show_progress and model_bundle is None:
+        if (show_progress or show_llm_io) and model_bundle is None:
             print(f"[{version}] 準備推論模型…", flush=True)
         bundle = model_bundle or load_satb_model(
             version=version, source=source, hf_repo_id=hf_repo_id, gdrive_urls=gdrive_urls
@@ -450,14 +472,25 @@ def generate_and_export(
         row = v2.make_satb_v2_prompt_row(key, chord_list, sop_list)
         prompt_text = tokenizer.apply_chat_template(row["prompt"], tokenize=False, add_generation_prompt=True)
         inputs = tokenizer(prompt_text, return_tensors="pt").to(model.device)
+        prompt_length = inputs["input_ids"].shape[1]
+        if show_llm_io:
+            print(
+                f"\nLLM 輸入｜版本 {version}｜裝置 {model.device}｜調性 {key}｜{prompt_length} tokens\n"
+                f"輸入是 {len(chord_list)} 拍和弦與 Soprano，模型補寫 Bass、Tenor、Alto。"
+                f"BPM {bpm} 用於後續音檔匯出。",
+                flush=True,
+            )
+            _display_llm_text("完整 prompt（套用 chat template 後）", prompt_text)
+            print("模型呼叫\n    out_ids = model.generate(**inputs, **gen_kwargs)", flush=True)
 
         candidates = []
         # 1 greedy + `best_of` sampled candidates
         candidate_count = max(1, 1 + int(best_of))
         for idx in range(candidate_count):
-            do_sample = idx > 0
-            if do_sample:
-                torch.manual_seed(100 + idx)
+            seed = 100 + idx if idx > 0 else None
+            do_sample = seed is not None
+            if seed is not None:
+                torch.manual_seed(seed)
             gen_kwargs = {
                 "max_new_tokens": 320,
                 "pad_token_id": tokenizer.pad_token_id,
@@ -466,25 +499,57 @@ def generate_and_export(
             }
             if do_sample:
                 gen_kwargs.update({"temperature": 0.75, "top_p": 0.9})
-            if show_progress:
+            if show_progress or show_llm_io:
                 mode = "sampling" if do_sample else "greedy"
                 label = f"[{version}] 候選 {idx + 1}/{candidate_count} ({mode})"
-                print(f"{label} 開始生成…", flush=True)
+                if show_llm_io:
+                    params = ", ".join(f"{name}={value!r}" for name, value in gen_kwargs.items())
+                    if seed is not None:
+                        params += f", seed={seed}"
+                    print(f"{label} 開始生成，{params}", flush=True)
+                else:
+                    print(f"{label} 開始生成…", flush=True)
                 started = time.perf_counter()
             with torch.no_grad():
                 out_ids = model.generate(**inputs, **gen_kwargs)
-            new_ids = out_ids[0][inputs["input_ids"].shape[1] :]
-            if show_progress:
-                print(f"{label} 完成，{len(new_ids)} tokens，{time.perf_counter() - started:.1f} 秒", flush=True)
+            new_ids = out_ids[0][prompt_length:]
+            if show_progress or show_llm_io:
+                elapsed = time.perf_counter() - started
+            if show_progress and not show_llm_io:
+                print(f"{label} 完成，{len(new_ids)} tokens，{elapsed:.1f} 秒", flush=True)
             cand_raw = tokenizer.decode(new_ids, skip_special_tokens=True)
             cand_ev = rv.evaluate_with_config(
                 cand_raw, key, chord_list, sop_list, config=config, custom_bonus_fn=custom_bonus_fn
             )
             cand_parsed, _ = v2.extract_satb_v2(cand_raw, expected_beats=len(chord_list))
-            candidates.append((cand_ev["total_score"], cand_parsed is not None, cand_raw, cand_ev, cand_parsed))
+            can_parse = cand_parsed is not None
+            score = cand_ev["total_score"]
+            candidates.append((score, can_parse, cand_raw, cand_ev, cand_parsed, idx + 1))
+            if show_llm_io:
+                if idx == 0:
+                    print(
+                        "解碼輸出｜模型回傳輸入與新增 token，先依輸入長度切出新增部分，再解碼。\n"
+                        '    prompt_length = inputs["input_ids"].shape[1]\n'
+                        "    new_ids = out_ids[0][prompt_length:]\n"
+                        "    cand_raw = tokenizer.decode(new_ids, skip_special_tokens=True)",
+                        flush=True,
+                    )
+                status = "可解析" if can_parse else "無法解析"
+                print(
+                    f"{label} 完成，{len(new_ids)} tokens，{elapsed:.1f} 秒，"
+                    f"SATB {status}，reward={score:.3f}",
+                    flush=True,
+                )
+                _display_llm_text(f"候選 {idx + 1} 原始解碼文字", cand_raw)
 
         candidates.sort(key=lambda x: (x[1], x[0]), reverse=True)
-        _, _, raw, ev, parsed = candidates[0]
+        score, _, raw, ev, parsed, selected = candidates[0]
+        if show_llm_io:
+            print("選擇規則｜優先採用可解析的候選，再比較 reward，同分時採用先生成的候選。", flush=True)
+            if parsed is None:
+                print(f"無法解析任何候選。候選 {selected} 僅供檢視，無可匯出的結果。", flush=True)
+            else:
+                print(f"採用候選 {selected}，reward={score:.3f}。", flush=True)
 
     mid_file = out_path / f"{stem}.mid"
     abc_file = out_path / f"{stem}.abc"
